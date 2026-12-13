@@ -2,9 +2,16 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>EdgeChat - 私人实时群聊与私聊</title>
-  <link rel="stylesheet" href="/style.css?v=4" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <meta name="theme-color" content="#2b2d31" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="EdgeChat" />
+  <link rel="stylesheet" href="/style.css?v=5" />
 </head>
 <body>
   <!-- 全局 Toast 通知容器 -->
@@ -54,7 +61,6 @@
 
   <!-- 2. 主聊天界面 -->
   <div id="app-screen" class="app-container hidden">
-    <!-- 左侧栏：用户信息 + 会话/好友/群聊 -->
     <aside class="sidebar">
       <div class="sidebar-header">
         <div id="open-profile-trigger" class="my-profile clickable" title="点击修改头像与昵称">
@@ -98,7 +104,6 @@
       <div id="sidebar-list" class="sidebar-list"></div>
     </aside>
 
-    <!-- 中间：聊天主区域 -->
     <main class="chat-area">
       <div id="empty-state" class="empty-state">
         <div class="empty-icon">💬</div>
@@ -124,7 +129,6 @@
           </div>
         </header>
 
-        <!-- 房间内关键词搜索栏 -->
         <div id="room-search-bar" class="room-search-bar hidden">
           <div class="room-search-input-row">
             <input type="text" id="room-search-input" placeholder="输入关键词搜索本房间聊天记录..." />
@@ -152,7 +156,6 @@
           <div id="mention-popup" class="mention-popup hidden"></div>
           <div id="emoji-popup" class="emoji-popup hidden"></div>
 
-          <!-- 语音录制状态条 -->
           <div id="voice-bar" class="voice-bar hidden">
             <div class="voice-bar-left">
               <span class="voice-dot"></span>
@@ -182,18 +185,13 @@
               <button id="mention-btn" class="icon-btn hidden" title="@群成员">@</button>
               <input type="file" id="file-input" accept="image/*" class="hidden" />
             </div>
-            <textarea
-              id="msg-input"
-              rows="1"
-              placeholder="输入消息..."
-            ></textarea>
+            <textarea id="msg-input" rows="1" placeholder="输入消息..."></textarea>
             <button id="send-btn" class="btn-primary">发送</button>
           </div>
         </footer>
       </div>
     </main>
 
-    <!-- 右侧抽屉：群成员 / 房间详情 -->
     <aside id="info-drawer" class="info-drawer hidden">
       <div class="drawer-header">
         <h3 id="drawer-title">房间详情</h3>
@@ -282,7 +280,7 @@
     </div>
   </div>
 
-  <!-- 6. 来电提示弹窗（对方在任意页面都能收到响铃） -->
+  <!-- 6. 来电提示弹窗 -->
   <div id="incoming-call-modal" class="modal hidden">
     <div class="modal-card call-ring-card">
       <div id="incoming-call-avatar" class="avatar" style="width:72px;height:72px;font-size:28px;margin:0 auto 12px;">A</div>
@@ -322,6 +320,11 @@
     </div>
   </div>
 
-  <script src="/app.js?v=4"></script>
+  <script src="/app.js?v=5"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(function () {});
+    }
+  </script>
 </body>
 </html>
