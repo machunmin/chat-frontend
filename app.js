@@ -288,6 +288,16 @@
           break;
         }
 
+        case "conversation_removed": {
+          state.conversations = state.conversations.filter((c) => c.room_id !== pkt.roomId);
+          if (state.activeRoom && state.activeRoom.roomId === pkt.roomId) {
+            showToast("会话已结束（对方已解除好友或已离开群聊）", "info");
+            closeActiveRoom();
+          }
+          renderSidebar();
+          break;
+        }
+
         case "unread_cleared": {
           const c = state.conversations.find((x) => x.room_id === pkt.roomId);
           if (c) {
@@ -543,6 +553,7 @@
     state.onlineUsers = [];
     state.groupMembers = [];
     state.peerReadId = 0;
+    state.roomRetry = 0;
     clearReply();
     $("info-drawer").classList.add("hidden");
 
@@ -617,7 +628,8 @@
       switch (pkt.event) {
         case "history": {
           state.messages = pkt.data || [];
-          state.hasMoreHistory = state.messages.length >= 40;
+          state.hasMoreHistory =
+            typeof pkt.hasMore === "boolean" ? pkt.hasMore : state.messages.length >= 40;
           $("load-more-btn").classList.toggle("hidden", !state.hasMoreHistory);
 
           if (pkt.readCursors && state.activeRoom.type === "dm") {
@@ -682,6 +694,7 @@
 
         case "kicked": {
           showToast("你已被移出该群聊", "error");
+          state.conversations = state.conversations.filter((c) => c.room_id !== roomId);
           closeActiveRoom();
           loadGroups();
           break;
@@ -694,8 +707,38 @@
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = async () => {
       clearInterval(state.roomPingTimer);
+      if (!state.activeRoom || state.activeRoom.roomId !== roomId || !state.token) return;
+
+      // 先探测是否因已删好友/被踢出群(403)导致连接被拒，避免死循环重连
+      try {
+        const probeRes = await fetch(
+          `/api/rooms/${encodeURIComponent(roomId)}/history?beforeId=1`,
+          { headers: { Authorization: `Bearer ${state.token}` } }
+        );
+        if (!state.activeRoom || state.activeRoom.roomId !== roomId || !state.token) return;
+
+        if (probeRes.status === 401) {
+          logout();
+          return;
+        }
+        if (probeRes.status === 403 || probeRes.status === 404) {
+          const errData = await probeRes.json().catch(() => ({}));
+          showToast(errData.error || "对方已不是你的好友或你已不在该群", "error");
+          state.conversations = state.conversations.filter((c) => c.room_id !== roomId);
+          fetch(`/api/conversations/${encodeURIComponent(roomId)}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${state.token}` },
+          }).catch(() => {});
+          closeActiveRoom();
+          renderSidebar();
+          return;
+        }
+      } catch {
+        // 断网情况走下方自动重连
+      }
+
       if (!state.activeRoom || state.activeRoom.roomId !== roomId || !state.token) return;
       $("room-subtitle").textContent = "连接断开，重连中...";
       const delay = Math.min(1000 * Math.pow(2, state.roomRetry++), 30000);
