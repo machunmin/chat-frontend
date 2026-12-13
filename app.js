@@ -179,6 +179,7 @@
     state.activeRoom = null;
     localStorage.removeItem("edgechat_token");
     closeAllSockets();
+    $("app-screen").classList.remove("mobile-chat-open");
     $("app-screen").classList.add("hidden");
     $("auth-screen").classList.remove("hidden");
   }
@@ -198,6 +199,22 @@
       state.roomWs.close();
       state.roomWs = null;
     }
+  }
+
+  function closeActiveRoom() {
+    stopVoiceRecording(true);
+    clearInterval(state.roomPingTimer);
+    clearTimeout(state.roomReconnectTimer);
+    if (state.roomWs) {
+      state.roomWs.onclose = null;
+      state.roomWs.close();
+      state.roomWs = null;
+    }
+    state.activeRoom = null;
+    $("info-drawer").classList.add("hidden");
+    $("chat-view").classList.add("hidden");
+    $("empty-state").classList.remove("hidden");
+    $("app-screen").classList.remove("mobile-chat-open");
   }
 
   async function enterApp() {
@@ -665,10 +682,7 @@
 
         case "kicked": {
           showToast("你已被移出该群聊", "error");
-          state.activeRoom = null;
-          $("chat-view").classList.add("hidden");
-          $("empty-state").classList.remove("hidden");
-          $("app-screen").classList.remove("mobile-chat-open");
+          closeActiveRoom();
           loadGroups();
           break;
         }
@@ -778,10 +792,13 @@
           ? `<div class="msg-quote" data-jump="${msg.reply_to_id}">回复 ${escapeHtml(msg.reply_to_name)}: ${escapeHtml(msg.reply_to_preview)}</div>`
           : "";
 
+        const isImg = msg.msg_type === "image" || (msg.msg_type === "text" && String(msg.content).startsWith("data:image/"));
+        const isAud = msg.msg_type === "audio" || (msg.msg_type === "text" && String(msg.content).startsWith("data:audio/"));
+
         let bodyHtml = "";
-        if (msg.msg_type === "image") {
+        if (isImg) {
           bodyHtml = `<img class="msg-image" src="${escapeHtml(msg.content)}" alt="图片" />`;
-        } else if (msg.msg_type === "audio") {
+        } else if (isAud) {
           bodyHtml = `
             <div class="msg-audio-wrap">
               <div class="msg-audio-meta">🎙️ 语音消息 ${msg.file_name ? `(${escapeHtml(msg.file_name)})` : ""}</div>
@@ -1180,12 +1197,12 @@
       `;
       $("unfriend-btn").onclick = async () => {
         if (!confirm(`确定删除好友 ${state.activeRoom.name} 吗？`)) return;
-        await api(`/api/friends/${encodeURIComponent(state.activeRoom.targetId)}`, { method: "DELETE" });
+        const targetId = state.activeRoom.targetId;
+        const roomId = state.activeRoom.roomId;
+        await api(`/api/friends/${encodeURIComponent(targetId)}`, { method: "DELETE" });
         showToast("已删除好友", "info");
-        $("info-drawer").classList.add("hidden");
-        $("chat-view").classList.add("hidden");
-        $("empty-state").classList.remove("hidden");
-        state.activeRoom = null;
+        state.conversations = state.conversations.filter((c) => c.room_id !== roomId);
+        closeActiveRoom();
         await loadFriends();
       };
       return;
@@ -1292,12 +1309,12 @@
     leaveBtn.textContent = "退出群聊";
     leaveBtn.onclick = async () => {
       if (!confirm("确定退出该群聊吗？")) return;
-      await api(`/api/groups/${encodeURIComponent(state.activeRoom.targetId)}/leave`, { method: "POST" });
+      const targetId = state.activeRoom.targetId;
+      const roomId = state.activeRoom.roomId;
+      await api(`/api/groups/${encodeURIComponent(targetId)}/leave`, { method: "POST" });
       showToast("已退出群聊", "info");
-      $("info-drawer").classList.add("hidden");
-      $("chat-view").classList.add("hidden");
-      $("empty-state").classList.remove("hidden");
-      state.activeRoom = null;
+      state.conversations = state.conversations.filter((c) => c.room_id !== roomId);
+      closeActiveRoom();
       await loadGroups();
     };
     drawer.appendChild(leaveBtn);
@@ -1393,7 +1410,6 @@
       e.target.value = "";
     });
 
-    // 语音录制按钮绑定
     $("voice-btn").addEventListener("click", startVoiceRecording);
     $("voice-cancel-btn").addEventListener("click", () => stopVoiceRecording(true));
     $("voice-send-btn").addEventListener("click", () => stopVoiceRecording(false));
