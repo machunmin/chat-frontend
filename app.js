@@ -42,6 +42,15 @@
     lastTypingSent: 0,
   };
 
+  const voiceState = {
+    recorder: null,
+    stream: null,
+    chunks: [],
+    timer: null,
+    seconds: 0,
+    cancelled: false,
+  };
+
   const $ = (id) => document.getElementById(id);
 
   // =========================================================================
@@ -164,6 +173,7 @@
   }
 
   function logout() {
+    stopVoiceRecording(true);
     state.token = "";
     state.user = null;
     state.activeRoom = null;
@@ -507,6 +517,7 @@
   // 打开聊天房间与 Room WebSocket
   // =========================================================================
   async function openRoom({ type, targetId, name, avatarColor, notice = "", inviteCode = "" }) {
+    stopVoiceRecording(true);
     const roomId = type === "dm" ? makeDmRoomId(state.user.uid, targetId) : makeGroupRoomId(targetId);
 
     state.activeRoom = { roomId, type, targetId, name, avatarColor, notice, inviteCode };
@@ -770,6 +781,13 @@
         let bodyHtml = "";
         if (msg.msg_type === "image") {
           bodyHtml = `<img class="msg-image" src="${escapeHtml(msg.content)}" alt="图片" />`;
+        } else if (msg.msg_type === "audio") {
+          bodyHtml = `
+            <div class="msg-audio-wrap">
+              <div class="msg-audio-meta">🎙️ 语音消息 ${msg.file_name ? `(${escapeHtml(msg.file_name)})` : ""}</div>
+              <audio class="msg-audio" controls preload="metadata" src="${escapeHtml(msg.content)}"></audio>
+            </div>
+          `;
         } else if (msg.msg_type === "file") {
           bodyHtml = `<a class="msg-file-link" href="${escapeHtml(msg.content)}" target="_blank" download="${escapeHtml(msg.file_name)}">📄 ${escapeHtml(msg.file_name || "下载文件")}</a>`;
         } else {
@@ -827,7 +845,13 @@
       if (replyBtn) {
         replyBtn.onclick = () => {
           const preview =
-            msg.msg_type === "image" ? "[图片]" : msg.msg_type === "file" ? `[文件] ${msg.file_name}` : msg.content.slice(0, 40);
+            msg.msg_type === "image"
+              ? "[图片]"
+              : msg.msg_type === "audio"
+                ? "[语音]"
+                : msg.msg_type === "file"
+                  ? `[文件] ${msg.file_name}`
+                  : msg.content.slice(0, 40);
           state.replyTo = { id: msg.id, nickname: msg.nickname, preview };
           $("reply-target-name").textContent = msg.nickname;
           $("reply-target-preview").textContent = preview;
@@ -864,57 +888,13 @@
   }
 
   // =========================================================================
-  // 消息发送、免 R2 本地压缩图片、Emoji 与 @提及
+  // 消息发送、压缩图片、语音录制、Emoji 与 @提及
   // =========================================================================
   function clearReply() {
     state.replyTo = null;
     $("reply-bar").classList.add("hidden");
   }
-function sendChatMessage(msgType = "text", content = "", fileName = "") {
-    try {
-      if (!state.roomWs || state.roomWs.readyState !== WebSocket.OPEN) {
-        showToast("连接尚未就绪，请稍候", "error");
-        return;
-      }
-      const text = msgType === "text" ? $("msg-input").value.trim() : content;
-      if (!text) return;
 
-      const mentions = [];
-      if (state.activeRoom?.type === "group") {
-        if (text.includes("@所有人")) mentions.push("all");
-        state.pendingMentions.forEach((uid, nick) => {
-          if (text.includes(`@${nick}`)) mentions.push(uid);
-        });
-      }
-
-      // 兼容不支持 crypto.randomUUID 的安卓浏览器内核
-      const clientMsgId =
-        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID()
-          : Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-
-      state.roomWs.send(
-        JSON.stringify({
-          event: "send",
-          clientMsgId,
-          msgType,
-          content: text,
-          fileName,
-          replyToId: state.replyTo?.id || null,
-          mentions,
-        })
-      );
-
-      if (msgType === "text") {
-        $("msg-input").value = "";
-        $("msg-input").style.height = "auto";
-        state.pendingMentions.clear();
-      }
-      clearReply();
-    } catch (err) {
-      showToast("发送出错: " + (err && err.message ? err.message : err), "error");
-    }
-  }
   function sendChatMessage(msgType = "text", content = "", fileName = "") {
     try {
       if (!state.roomWs || state.roomWs.readyState !== WebSocket.OPEN) {
@@ -932,7 +912,6 @@ function sendChatMessage(msgType = "text", content = "", fileName = "") {
         });
       }
 
-      // 兼容不支持 crypto.randomUUID 的安卓浏览器内核
       const clientMsgId =
         typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
           ? crypto.randomUUID()
@@ -963,7 +942,7 @@ function sendChatMessage(msgType = "text", content = "", fileName = "") {
 
   async function uploadAndSendFile(file) {
     if (!file.type.startsWith("image/")) {
-      showToast("当前未开通外部网盘，仅支持发送文字与图片", "error");
+      showToast("当前未开通外部网盘，仅支持发送文字、图片与语音", "error");
       return;
     }
 
@@ -1011,6 +990,120 @@ function sendChatMessage(msgType = "text", content = "", fileName = "") {
       sendChatMessage("image", dataUrl, file.name);
     } catch (err) {
       showToast(err.message || "图片处理失败", "error");
+    }
+  }
+
+  function formatVoiceSeconds(sec) {
+    const m = String(Math.floor(sec / 60)).padStart(2, "0");
+    const s = String(sec % 60).padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
+  async function startVoiceRecording() {
+    if (voiceState.recorder && voiceState.recorder.state === "recording") {
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      showToast("当前浏览器不支持录音，请换 Chrome/Edge 或系统新版浏览器", "error");
+      return;
+    }
+    if (!state.roomWs || state.roomWs.readyState !== WebSocket.OPEN) {
+      showToast("连接尚未就绪，请稍候", "error");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+      ];
+      const mimeType = candidates.find((t) => MediaRecorder.isTypeSupported(t)) || "";
+
+      let recorder;
+      try {
+        recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 16000 })
+          : new MediaRecorder(stream, { audioBitsPerSecond: 16000 });
+      } catch {
+        recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      }
+
+      voiceState.stream = stream;
+      voiceState.recorder = recorder;
+      voiceState.chunks = [];
+      voiceState.seconds = 0;
+      voiceState.cancelled = false;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) voiceState.chunks.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        clearInterval(voiceState.timer);
+        $("voice-bar").classList.add("hidden");
+        if (voiceState.stream) {
+          voiceState.stream.getTracks().forEach((t) => t.stop());
+          voiceState.stream = null;
+        }
+        const duration = voiceState.seconds;
+        const cancelled = voiceState.cancelled;
+        const chunks = voiceState.chunks;
+        voiceState.recorder = null;
+        voiceState.chunks = [];
+
+        if (cancelled || chunks.length === 0) return;
+        if (duration < 1) {
+          showToast("录音时间太短", "error");
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: recorder.mimeType || mimeType || "audio/webm" });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const dataUrl = String(reader.result || "");
+          if (!dataUrl.startsWith("data:audio/")) {
+            showToast("音频格式不支持", "error");
+            return;
+          }
+          if (dataUrl.length > 295000) {
+            showToast("语音文件过大，请缩短录制时间", "error");
+            return;
+          }
+          sendChatMessage("audio", dataUrl, `${duration}秒`);
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      recorder.start();
+      $("voice-timer").textContent = "00:00";
+      $("voice-bar").classList.remove("hidden");
+
+      voiceState.timer = setInterval(() => {
+        voiceState.seconds += 1;
+        $("voice-timer").textContent = formatVoiceSeconds(voiceState.seconds);
+        if (voiceState.seconds >= 60) {
+          stopVoiceRecording(false);
+        }
+      }, 1000);
+    } catch (err) {
+      showToast("无法获取麦克风权限: " + (err && err.message ? err.message : err), "error");
+    }
+  }
+
+  function stopVoiceRecording(cancel = false) {
+    voiceState.cancelled = cancel;
+    clearInterval(voiceState.timer);
+    if (voiceState.recorder && voiceState.recorder.state === "recording") {
+      voiceState.recorder.stop();
+    } else {
+      $("voice-bar").classList.add("hidden");
+      if (voiceState.stream) {
+        voiceState.stream.getTracks().forEach((t) => t.stop());
+        voiceState.stream = null;
+      }
     }
   }
 
@@ -1299,6 +1392,11 @@ function sendChatMessage(msgType = "text", content = "", fileName = "") {
       if (file) uploadAndSendFile(file);
       e.target.value = "";
     });
+
+    // 语音录制按钮绑定
+    $("voice-btn").addEventListener("click", startVoiceRecording);
+    $("voice-cancel-btn").addEventListener("click", () => stopVoiceRecording(true));
+    $("voice-send-btn").addEventListener("click", () => stopVoiceRecording(false));
 
     document.addEventListener("click", (e) => {
       if (!e.target.closest("#emoji-popup") && e.target !== $("emoji-btn")) {
