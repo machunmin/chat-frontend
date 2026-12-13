@@ -74,6 +74,7 @@
     active: false,
     pc: null,
     localStream: null,
+    iceServers: RTC_CONFIG.iceServers,
     callType: "audio",
     roomId: "",
     peerUid: "",
@@ -838,7 +839,6 @@
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event: "ping" }));
       }, 30000);
 
-      // 若是点击“接听全局来电”进房的，连接成功后立即发出 rtc_accept 握手
       if (rtcState.active && rtcState.pendingAccept && rtcState.roomId === roomId) {
         rtcState.pendingAccept = false;
         ws.send(JSON.stringify({ event: "rtc_accept", callType: rtcState.callType }));
@@ -991,8 +991,21 @@
   }
 
   // =========================================================================
-  // WebRTC 1对1 实时语音 / 视频通话
+  // WebRTC 1对1 实时语音 / 视频通话（集成 Turnix 中继）
   // =========================================================================
+  async function refreshIceServers() {
+    try {
+      const data = await api("/api/rtc/ice");
+      if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+        rtcState.iceServers = data.iceServers;
+        return;
+      }
+    } catch {
+      // 降级使用默认 STUN
+    }
+    rtcState.iceServers = RTC_CONFIG.iceServers;
+  }
+
   async function startCall(callType) {
     if (!state.activeRoom || state.activeRoom.type !== "dm") return;
     if (!state.roomWs || state.roomWs.readyState !== WebSocket.OPEN) {
@@ -1006,10 +1019,13 @@
     if (rtcState.active) return;
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: callType === "video",
-      });
+      const [stream] = await Promise.all([
+        navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: callType === "video",
+        }),
+        refreshIceServers(),
+      ]);
 
       rtcState.active = true;
       rtcState.callType = callType;
@@ -1033,7 +1049,6 @@
 
   function handleIncomingCall(pkt) {
     if (rtcState.active) {
-      // 忙线自动拒接
       api("/api/rtc/reject", { method: "POST", body: { roomId: pkt.roomId } }).catch(() => {});
       return;
     }
@@ -1079,10 +1094,13 @@
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: inc.callType === "video",
-      });
+      const [stream] = await Promise.all([
+        navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: inc.callType === "video",
+        }),
+        refreshIceServers(),
+      ]);
 
       rtcState.active = true;
       rtcState.callType = inc.callType;
@@ -1133,7 +1151,9 @@
     if (rtcState.pc) {
       rtcState.pc.close();
     }
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const pc = new RTCPeerConnection({
+      iceServers: rtcState.iceServers || RTC_CONFIG.iceServers,
+    });
     rtcState.pc = pc;
 
     if (rtcState.localStream) {
@@ -1158,14 +1178,18 @@
       }
     };
 
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+        onCallConnected();
+      }
+    };
+
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "connected") {
         onCallConnected();
-      } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-        if (pc.connectionState === "failed") {
-          showToast("通话连接失败（受限于网络穿透）", "error");
-          endCallCleanup(true);
-        }
+      } else if (pc.connectionState === "failed") {
+        showToast("通话连接失败（可能受限于网络防火墙）", "error");
+        endCallCleanup(true);
       }
     };
 
@@ -1996,14 +2020,12 @@
       $("app-screen").classList.remove("mobile-chat-open");
     });
 
-    // 主题切换
     $("theme-toggle-btn").addEventListener("click", () => {
       applyTheme(state.theme === "dark" ? "light" : "dark");
     });
     $("theme-dark-opt").addEventListener("click", () => applyTheme("dark"));
     $("theme-light-opt").addEventListener("click", () => applyTheme("light"));
 
-    // 个人资料弹窗
     $("open-profile-trigger").addEventListener("click", openProfileModal);
     $("open-profile-btn").addEventListener("click", openProfileModal);
     $("profile-nickname-input").addEventListener("input", updateProfilePreview);
@@ -2050,7 +2072,6 @@
       }
     });
 
-    // 通话按钮与控制
     $("call-audio-btn").addEventListener("click", () => startCall("audio"));
     $("call-video-btn").addEventListener("click", () => startCall("video"));
     $("accept-call-btn").addEventListener("click", acceptIncomingCall);
@@ -2069,7 +2090,6 @@
       $("call-cam-btn").classList.toggle("active", rtcState.camOff);
     });
 
-    // 房间内搜索
     $("toggle-search-btn").addEventListener("click", () => {
       const bar = $("room-search-bar");
       bar.classList.toggle("hidden");
@@ -2266,7 +2286,6 @@
     initAuthEvents();
     initAppEvents();
 
-    // 获取注册配置（是否开启了邀请码注册）
     api("/api/auth/config")
       .then((cfg) => {
         state.requireInviteCode = Boolean(cfg.requireInviteCode);
