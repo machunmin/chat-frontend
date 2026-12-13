@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>EdgeChat - 实时群聊与私聊</title>
-  <link rel="stylesheet" href="/style.css" />
+  <title>EdgeChat - 私人实时群聊与私聊</title>
+  <link rel="stylesheet" href="/style.css?v=4" />
 </head>
 <body>
   <!-- 全局 Toast 通知容器 -->
@@ -16,7 +16,7 @@
       <div class="auth-logo">
         <div class="logo-icon">💬</div>
         <h1>EdgeChat</h1>
-        <p>Cloudflare Workers + GitHub 实时聊天室</p>
+        <p>私人实时聊天 · 支持音视频通话</p>
       </div>
 
       <div class="auth-tabs">
@@ -33,6 +33,11 @@
         <div class="form-group hidden" id="nickname-group">
           <label>显示昵称</label>
           <input type="text" id="auth-nickname" placeholder="例如: Alice" maxlength="24" />
+        </div>
+
+        <div class="form-group hidden" id="register-code-group">
+          <label>注册邀请码（向管理员获取）</label>
+          <input type="text" id="auth-invite-code" placeholder="请输入邀请码" />
         </div>
 
         <div class="form-group">
@@ -52,7 +57,7 @@
     <!-- 左侧栏：用户信息 + 会话/好友/群聊 -->
     <aside class="sidebar">
       <div class="sidebar-header">
-        <div class="my-profile">
+        <div id="open-profile-trigger" class="my-profile clickable" title="点击修改头像与昵称">
           <div id="my-avatar" class="avatar">U</div>
           <div class="my-meta">
             <div id="my-nickname" class="my-name">用户名</div>
@@ -62,7 +67,11 @@
             </div>
           </div>
         </div>
-        <button id="logout-btn" class="icon-btn" title="退出登录">🚪</button>
+        <div class="sidebar-header-actions">
+          <button id="theme-toggle-btn" class="icon-btn" title="切换深浅主题">🌙</button>
+          <button id="open-profile-btn" class="icon-btn" title="个人设置">⚙️</button>
+          <button id="logout-btn" class="icon-btn" title="退出登录">🚪</button>
+        </div>
       </div>
 
       <div class="quick-actions">
@@ -94,7 +103,7 @@
       <div id="empty-state" class="empty-state">
         <div class="empty-icon">💬</div>
         <h2>选择一个会话开始聊天</h2>
-        <p>支持 1对1 私聊、多人实时群聊、图片/语音发送、@提及与消息撤回</p>
+        <p>支持 1对1 音视频通话、多人实时群聊、图片/语音发送与历史搜索</p>
       </div>
 
       <div id="chat-view" class="chat-view hidden">
@@ -108,9 +117,22 @@
             </div>
           </div>
           <div class="chat-header-right">
-            <button id="room-info-btn" class="icon-btn" title="房间详情与成员">👥 详情</button>
+            <button id="call-audio-btn" class="icon-btn hidden" title="语音通话">📞</button>
+            <button id="call-video-btn" class="icon-btn hidden" title="视频通话">📹</button>
+            <button id="toggle-search-btn" class="icon-btn" title="搜索聊天记录">🔍</button>
+            <button id="room-info-btn" class="icon-btn" title="房间详情与置顶">👥</button>
           </div>
         </header>
+
+        <!-- 房间内关键词搜索栏 -->
+        <div id="room-search-bar" class="room-search-bar hidden">
+          <div class="room-search-input-row">
+            <input type="text" id="room-search-input" placeholder="输入关键词搜索本房间聊天记录..." />
+            <button id="room-search-btn" class="btn-primary" style="padding:6px 12px;">搜索</button>
+            <button id="close-search-btn" class="icon-btn">✕</button>
+          </div>
+          <div id="room-search-results" class="room-search-results hidden"></div>
+        </div>
 
         <div id="group-notice-bar" class="group-notice-bar hidden">
           <span>📢 群公告：</span>
@@ -181,7 +203,43 @@
     </aside>
   </div>
 
-  <!-- 3. 添加好友弹窗 -->
+  <!-- 3. 个人资料与主题设置弹窗 -->
+  <div id="profile-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>个人设置</h3>
+        <button class="icon-btn close-modal-btn" data-close="profile-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="profile-avatar-editor">
+          <div id="profile-avatar-preview" class="avatar" style="width:68px;height:68px;font-size:26px;">U</div>
+          <div class="profile-avatar-btns">
+            <button id="profile-upload-avatar-btn" class="btn-secondary">上传头像图片</button>
+            <button id="profile-clear-avatar-btn" class="btn-secondary">恢复默认字母</button>
+            <input type="file" id="profile-avatar-input" accept="image/*" class="hidden" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>头像背景色</label>
+          <div id="profile-color-picker" class="color-picker"></div>
+        </div>
+        <div class="form-group">
+          <label>显示昵称</label>
+          <input type="text" id="profile-nickname-input" maxlength="24" placeholder="输入昵称" />
+        </div>
+        <div class="form-group">
+          <label>外观主题</label>
+          <div class="theme-switch-row">
+            <button id="theme-dark-opt" class="btn-secondary flex-1">🌙 深色主题</button>
+            <button id="theme-light-opt" class="btn-secondary flex-1">☀️ 浅色主题</button>
+          </div>
+        </div>
+        <button id="save-profile-btn" class="btn-primary full-width">保存资料</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. 添加好友弹窗 -->
   <div id="add-friend-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-header">
@@ -198,7 +256,7 @@
     </div>
   </div>
 
-  <!-- 4. 创建群聊 / 邀请码加群弹窗 -->
+  <!-- 5. 创建群聊 / 邀请码加群弹窗 -->
   <div id="group-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-header">
@@ -224,13 +282,46 @@
     </div>
   </div>
 
-  <!-- 5. 图片放大灯箱 -->
+  <!-- 6. 来电提示弹窗（对方在任意页面都能收到响铃） -->
+  <div id="incoming-call-modal" class="modal hidden">
+    <div class="modal-card call-ring-card">
+      <div id="incoming-call-avatar" class="avatar" style="width:72px;height:72px;font-size:28px;margin:0 auto 12px;">A</div>
+      <h3 id="incoming-call-name">好友</h3>
+      <p id="incoming-call-type" class="call-ring-sub">邀请你进行语音通话...</p>
+      <div class="call-ring-actions">
+        <button id="reject-call-btn" class="btn-danger call-round-btn">挂断</button>
+        <button id="accept-call-btn" class="btn-success call-round-btn">接听</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7. 通话进行中全屏界面 -->
+  <div id="call-modal" class="call-overlay hidden">
+    <video id="remote-video" class="remote-video hidden" autoplay playsinline></video>
+    <video id="local-video" class="local-video hidden" autoplay playsinline muted></video>
+    <audio id="remote-audio" autoplay></audio>
+
+    <div id="call-audio-stage" class="call-audio-stage">
+      <div id="call-peer-avatar" class="avatar" style="width:92px;height:92px;font-size:36px;">A</div>
+      <div id="call-peer-name" class="call-peer-name">好友</div>
+      <div id="call-status-text" class="call-status-text">正在呼叫...</div>
+      <div id="call-timer" class="call-timer hidden">00:00</div>
+    </div>
+
+    <div class="call-controls">
+      <button id="call-mute-btn" class="call-ctrl-btn" title="静音">🎙️</button>
+      <button id="call-cam-btn" class="call-ctrl-btn hidden" title="开关摄像头">📷</button>
+      <button id="call-hangup-btn" class="call-ctrl-btn hangup" title="挂断">📵</button>
+    </div>
+  </div>
+
+  <!-- 8. 图片放大灯箱 -->
   <div id="image-modal" class="modal hidden">
     <div class="lightbox-wrap">
       <img id="lightbox-img" src="" alt="preview" />
     </div>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>
