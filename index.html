@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>EdgeChat - 实时群聊与私聊</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- 全局 Toast 通知容器 -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- 1. 登录 / 注册页面 -->
+  <div id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-logo">
+        <div class="logo-icon">💬</div>
+        <h1>EdgeChat</h1>
+        <p>Cloudflare Workers + GitHub 实时聊天室</p>
+      </div>
+
+      <div class="auth-tabs">
+        <button class="auth-tab active" data-auth-tab="login">登录账号</button>
+        <button class="auth-tab" data-auth-tab="register">注册新号</button>
+      </div>
+
+      <form id="auth-form" class="auth-form">
+        <div class="form-group">
+          <label>用户名（3~20位字母数字下划线）</label>
+          <input type="text" id="auth-username" placeholder="例如: alice_01" required autocomplete="username" />
+        </div>
+
+        <div class="form-group hidden" id="nickname-group">
+          <label>显示昵称</label>
+          <input type="text" id="auth-nickname" placeholder="例如: Alice" maxlength="24" />
+        </div>
+
+        <div class="form-group">
+          <label>密码（至少6位）</label>
+          <input type="password" id="auth-password" placeholder="请输入密码" required autocomplete="current-password" />
+        </div>
+
+        <div id="auth-error" class="form-error hidden"></div>
+
+        <button type="submit" id="auth-submit-btn" class="btn-primary full-width">立即登录</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 2. 主聊天界面 -->
+  <div id="app-screen" class="app-container hidden">
+    <!-- 左侧栏：用户信息 + 会话/好友/群聊 -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="my-profile">
+          <div id="my-avatar" class="avatar">U</div>
+          <div class="my-meta">
+            <div id="my-nickname" class="my-name">用户名</div>
+            <div class="my-sub">
+              <span id="inbox-status" class="status-dot offline" title="连接状态"></span>
+              <span id="my-username">@username</span>
+            </div>
+          </div>
+        </div>
+        <button id="logout-btn" class="icon-btn" title="退出登录">🚪</button>
+      </div>
+
+      <div class="quick-actions">
+        <button id="open-add-friend-btn" class="btn-secondary">+ 加好友</button>
+        <button id="open-group-modal-btn" class="btn-secondary">+ 建群 / 加群</button>
+      </div>
+
+      <div class="nav-tabs">
+        <button class="nav-tab active" data-tab="chats">
+          会话 <span id="total-unread-badge" class="badge hidden">0</span>
+        </button>
+        <button class="nav-tab" data-tab="friends">
+          好友 <span id="friend-req-badge" class="badge hidden">0</span>
+        </button>
+        <button class="nav-tab" data-tab="groups">
+          群聊
+        </button>
+      </div>
+
+      <div class="search-box">
+        <input type="text" id="sidebar-search" placeholder="筛选会话 / 好友 / 群聊..." />
+      </div>
+
+      <div id="sidebar-list" class="sidebar-list"></div>
+    </aside>
+
+    <!-- 中间：聊天主区域 -->
+    <main class="chat-area">
+      <div id="empty-state" class="empty-state">
+        <div class="empty-icon">💬</div>
+        <h2>选择一个会话开始聊天</h2>
+        <p>支持 1对1 私聊、多人实时群聊、图片发送、@提及与消息撤回</p>
+      </div>
+
+      <div id="chat-view" class="chat-view hidden">
+        <header class="chat-header">
+          <div class="chat-header-left">
+            <button id="mobile-back-btn" class="icon-btn mobile-only" title="返回列表">←</button>
+            <div id="room-avatar" class="avatar">#</div>
+            <div class="room-meta">
+              <div id="room-title" class="room-title">聊天室</div>
+              <div id="room-subtitle" class="room-subtitle">连接中...</div>
+            </div>
+          </div>
+          <div class="chat-header-right">
+            <button id="room-info-btn" class="icon-btn" title="房间详情与成员">👥 详情</button>
+          </div>
+        </header>
+
+        <div id="group-notice-bar" class="group-notice-bar hidden">
+          <span>📢 群公告：</span>
+          <span id="group-notice-text"></span>
+        </div>
+
+        <div id="messages-container" class="messages-container">
+          <div class="load-more-wrap">
+            <button id="load-more-btn" class="btn-link hidden">加载更早消息</button>
+          </div>
+          <div id="messages-list" class="messages-list"></div>
+        </div>
+
+        <button id="scroll-bottom-btn" class="scroll-bottom-btn hidden">↓ 回到底部</button>
+
+        <footer class="chat-footer">
+          <div id="mention-popup" class="mention-popup hidden"></div>
+          <div id="emoji-popup" class="emoji-popup hidden"></div>
+
+          <div id="reply-bar" class="reply-bar hidden">
+            <div class="reply-bar-content">
+              <span class="reply-label">回复 <strong id="reply-target-name"></strong>：</span>
+              <span id="reply-target-preview" class="reply-preview-text"></span>
+            </div>
+            <button id="cancel-reply-btn" class="icon-btn">✕</button>
+          </div>
+
+          <div class="composer">
+            <div class="composer-tools">
+              <button id="emoji-btn" class="icon-btn" title="插入表情">😊</button>
+              <button id="upload-btn" class="icon-btn" title="发送图片">🖼️</button>
+              <button id="mention-btn" class="icon-btn hidden" title="@群成员">@</button>
+              <input type="file" id="file-input" accept="image/*" class="hidden" />
+            </div>
+            <textarea
+              id="msg-input"
+              rows="1"
+              placeholder="输入消息... (Enter 发送，Shift+Enter 换行)"
+            ></textarea>
+            <button id="send-btn" class="btn-primary">发送</button>
+          </div>
+        </footer>
+      </div>
+    </main>
+
+    <!-- 右侧抽屉：群成员 / 房间详情 -->
+    <aside id="info-drawer" class="info-drawer hidden">
+      <div class="drawer-header">
+        <h3 id="drawer-title">房间详情</h3>
+        <button id="close-drawer-btn" class="icon-btn">✕</button>
+      </div>
+      <div id="drawer-content" class="drawer-content"></div>
+    </aside>
+  </div>
+
+  <!-- 3. 添加好友弹窗 -->
+  <div id="add-friend-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>搜索并添加好友</h3>
+        <button class="icon-btn close-modal-btn" data-close="add-friend-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="search-row">
+          <input type="text" id="user-search-input" placeholder="输入用户名或昵称..." />
+          <button id="user-search-btn" class="btn-primary">搜索</button>
+        </div>
+        <div id="user-search-results" class="search-results"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. 创建群聊 / 邀请码加群弹窗 -->
+  <div id="group-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>群聊操作</h3>
+        <button class="icon-btn close-modal-btn" data-close="group-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-section">
+          <h4>创建新群聊</h4>
+          <input type="text" id="create-group-name" placeholder="群名称（1~32字）" maxlength="32" />
+          <input type="text" id="create-group-notice" placeholder="群公告（选填）" maxlength="300" />
+          <button id="create-group-btn" class="btn-primary full-width">创建群聊</button>
+        </div>
+        <hr class="divider" />
+        <div class="modal-section">
+          <h4>通过邀请码加入群聊</h4>
+          <div class="search-row">
+            <input type="text" id="join-group-code" placeholder="输入8位群邀请码" />
+            <button id="join-group-btn" class="btn-secondary">加入</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. 图片放大灯箱 -->
+  <div id="image-modal" class="modal hidden">
+    <div class="lightbox-wrap">
+      <img id="lightbox-img" src="" alt="preview" />
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+  </html>
