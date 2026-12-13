@@ -94,7 +94,7 @@
       <div id="empty-state" class="empty-state">
         <div class="empty-icon">💬</div>
         <h2>选择一个会话开始聊天</h2>
-        <p>支持 1对1 私聊、多人实时群聊、图片发送、@提及与消息撤回</p>
+        <p>支持 1对1 私聊、多人实时群聊、图片/语音发送、@提及与消息撤回</p>
       </div>
 
       <div id="chat-view" class="chat-view hidden">
@@ -130,6 +130,20 @@
           <div id="mention-popup" class="mention-popup hidden"></div>
           <div id="emoji-popup" class="emoji-popup hidden"></div>
 
+          <!-- 语音录制状态条 -->
+          <div id="voice-bar" class="voice-bar hidden">
+            <div class="voice-bar-left">
+              <span class="voice-dot"></span>
+              <span>正在录音</span>
+              <strong id="voice-timer">00:00</strong>
+              <span class="voice-limit">/ 01:00</span>
+            </div>
+            <div class="voice-bar-actions">
+              <button id="voice-cancel-btn" class="btn-secondary" style="padding:5px 10px;font-size:12px;">取消</button>
+              <button id="voice-send-btn" class="btn-primary" style="padding:5px 12px;font-size:12px;">发送语音</button>
+            </div>
+          </div>
+
           <div id="reply-bar" class="reply-bar hidden">
             <div class="reply-bar-content">
               <span class="reply-label">回复 <strong id="reply-target-name"></strong>：</span>
@@ -142,6 +156,7 @@
             <div class="composer-tools">
               <button id="emoji-btn" class="icon-btn" title="插入表情">😊</button>
               <button id="upload-btn" class="icon-btn" title="发送图片">🖼️</button>
+              <button id="voice-btn" class="icon-btn" title="发送语音">🎤</button>
               <button id="mention-btn" class="icon-btn hidden" title="@群成员">@</button>
               <input type="file" id="file-input" accept="image/*" class="hidden" />
             </div>
@@ -218,4 +233,4 @@
 
   <script src="/app.js"></script>
 </body>
-  </html>
+</html>
