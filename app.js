@@ -7,8 +7,22 @@
     "✨", "💯", "🚀", "👀", "🤝", "☕", "🍻", "🎈"
   ];
 
+  const AVATAR_COLORS = [
+    "#5865F2", "#3BA55C", "#FAA61A", "#ED4245",
+    "#EB459E", "#00AFF4", "#9B59B6", "#1ABC9C"
+  ];
+
+  const RTC_CONFIG = {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun.cloudflare.com:3478" }
+    ]
+  };
+
   const state = {
     token: localStorage.getItem("edgechat_token") || "",
+    theme: localStorage.getItem("edgechat_theme") || "dark",
+    requireInviteCode: false,
     user: null,
     authMode: "login",
     activeTab: "chats",
@@ -51,10 +65,35 @@
     cancelled: false,
   };
 
+  const profileDraft = {
+    avatarColor: "#5865F2",
+    avatarUrl: "",
+  };
+
+  const rtcState = {
+    active: false,
+    pc: null,
+    localStream: null,
+    callType: "audio",
+    roomId: "",
+    peerUid: "",
+    peerName: "",
+    peerColor: "#5865F2",
+    peerAvatarUrl: "",
+    pendingAccept: false,
+    pendingIce: [],
+    muted: false,
+    camOff: false,
+    timer: null,
+    seconds: 0,
+    incoming: null,
+    ringTimer: null,
+  };
+
   const $ = (id) => document.getElementById(id);
 
   // =========================================================================
-  // 工具函数
+  // 工具与主题函数
   // =========================================================================
   function escapeHtml(str) {
     return String(str || "")
@@ -82,6 +121,12 @@
     return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
   }
 
+  function formatDuration(sec) {
+    const m = String(Math.floor(sec / 60)).padStart(2, "0");
+    const s = String(sec % 60).padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
   function showToast(msg, type = "info") {
     const el = document.createElement("div");
     el.className = `toast ${type}`;
@@ -90,21 +135,61 @@
     setTimeout(() => el.remove(), 3500);
   }
 
-  function playNotifyBeep() {
+  function playNotifyBeep(freq = 880) {
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
       gain.gain.setValueAtTime(0.05, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start();
-      osc.stop(ctx.currentTime + 0.15);
+      osc.stop(ctx.currentTime + 0.16);
     } catch {
       // ignore
+    }
+  }
+
+  function applyTheme(theme) {
+    state.theme = theme === "light" ? "light" : "dark";
+    localStorage.setItem("edgechat_theme", state.theme);
+    if (state.theme === "light") {
+      document.documentElement.setAttribute("data-theme", "light");
+      $("theme-toggle-btn").textContent = "🌙";
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+      $("theme-toggle-btn").textContent = "☀️";
+    }
+    $("theme-dark-opt").classList.toggle("active", state.theme === "dark");
+    $("theme-light-opt").classList.toggle("active", state.theme === "light");
+  }
+
+  function getUserAvatarUrl(uid) {
+    if (!uid) return "";
+    if (state.user && uid === state.user.uid) return state.user.avatarUrl || "";
+    const f = state.friends.find((x) => x.uid === uid);
+    if (f && f.avatarUrl) return f.avatarUrl;
+    const m = state.groupMembers.find((x) => x.uid === uid);
+    if (m && m.avatarUrl) return m.avatarUrl;
+    return "";
+  }
+
+  function renderAvatarHtml(nickname, color, avatarUrl) {
+    if (avatarUrl) {
+      return `<img src="${escapeHtml(avatarUrl)}" alt="avatar" />`;
+    }
+    return escapeHtml((nickname || "U")[0]?.toUpperCase() || "U");
+  }
+
+  function setAvatarElement(el, nickname, color, avatarUrl) {
+    el.style.backgroundColor = color || "#5865F2";
+    if (avatarUrl) {
+      el.innerHTML = `<img src="${escapeHtml(avatarUrl)}" alt="avatar" />`;
+    } else {
+      el.textContent = (nickname || "U")[0]?.toUpperCase() || "U";
     }
   }
 
@@ -137,8 +222,10 @@
         state.authMode = btn.dataset.authTab;
         document.querySelectorAll(".auth-tab").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
-        $("nickname-group").classList.toggle("hidden", state.authMode === "login");
-        $("auth-submit-btn").textContent = state.authMode === "login" ? "立即登录" : "注册并登录";
+        const isReg = state.authMode === "register";
+        $("nickname-group").classList.toggle("hidden", !isReg);
+        $("register-code-group").classList.toggle("hidden", !isReg || !state.requireInviteCode);
+        $("auth-submit-btn").textContent = isReg ? "注册并登录" : "立即登录";
         $("auth-error").classList.add("hidden");
       });
     });
@@ -148,13 +235,17 @@
       const username = $("auth-username").value.trim();
       const nickname = $("auth-nickname").value.trim();
       const password = $("auth-password").value;
+      const inviteCode = $("auth-invite-code").value.trim();
       const errBox = $("auth-error");
       errBox.classList.add("hidden");
 
       try {
         $("auth-submit-btn").disabled = true;
         const endpoint = state.authMode === "login" ? "/api/auth/login" : "/api/auth/register";
-        const payload = state.authMode === "login" ? { username, password } : { username, nickname, password };
+        const payload =
+          state.authMode === "login"
+            ? { username, password }
+            : { username, nickname, password, inviteCode };
         const data = await api(endpoint, { method: "POST", body: payload });
 
         state.token = data.token;
@@ -174,6 +265,8 @@
 
   function logout() {
     stopVoiceRecording(true);
+    endCallCleanup(true);
+    hideIncomingCall();
     state.token = "";
     state.user = null;
     state.activeRoom = null;
@@ -203,6 +296,9 @@
 
   function closeActiveRoom() {
     stopVoiceRecording(true);
+    if (rtcState.active && !rtcState.pendingAccept) {
+      endCallCleanup(true);
+    }
     clearInterval(state.roomPingTimer);
     clearTimeout(state.roomReconnectTimer);
     if (state.roomWs) {
@@ -211,20 +307,24 @@
       state.roomWs = null;
     }
     state.activeRoom = null;
+    $("room-search-bar").classList.add("hidden");
     $("info-drawer").classList.add("hidden");
     $("chat-view").classList.add("hidden");
     $("empty-state").classList.remove("hidden");
     $("app-screen").classList.remove("mobile-chat-open");
   }
 
+  function renderMyProfileHeader() {
+    if (!state.user) return;
+    setAvatarElement($("my-avatar"), state.user.nickname, state.user.avatarColor, state.user.avatarUrl);
+    $("my-nickname").textContent = state.user.nickname;
+    $("my-username").textContent = `@${state.user.username}`;
+  }
+
   async function enterApp() {
     $("auth-screen").classList.add("hidden");
     $("app-screen").classList.remove("hidden");
-
-    $("my-avatar").textContent = state.user.nickname[0]?.toUpperCase() || "U";
-    $("my-avatar").style.backgroundColor = state.user.avatarColor;
-    $("my-nickname").textContent = state.user.nickname;
-    $("my-username").textContent = `@${state.user.username}`;
+    renderMyProfileHeader();
 
     if ("Notification" in window && Notification.permission === "default") {
       Notification.requestPermission().catch(() => {});
@@ -233,6 +333,70 @@
     connectInboxWs();
     await Promise.all([loadFriends(), loadGroups()]);
     renderSidebar();
+  }
+
+  // =========================================================================
+  // 个人设置（改昵称、改头像、切换深浅主题）
+  // =========================================================================
+  function openProfileModal() {
+    if (!state.user) return;
+    profileDraft.avatarColor = state.user.avatarColor || "#5865F2";
+    profileDraft.avatarUrl = state.user.avatarUrl || "";
+    $("profile-nickname-input").value = state.user.nickname;
+    updateProfilePreview();
+    renderColorPicker();
+    $("profile-modal").classList.remove("hidden");
+  }
+
+  function updateProfilePreview() {
+    const nick = $("profile-nickname-input").value.trim() || state.user?.nickname || "U";
+    setAvatarElement($("profile-avatar-preview"), nick, profileDraft.avatarColor, profileDraft.avatarUrl);
+  }
+
+  function renderColorPicker() {
+    const box = $("profile-color-picker");
+    box.innerHTML = "";
+    AVATAR_COLORS.forEach((col) => {
+      const btn = document.createElement("button");
+      btn.className = `color-swatch ${profileDraft.avatarColor === col ? "active" : ""}`;
+      btn.style.backgroundColor = col;
+      btn.onclick = () => {
+        profileDraft.avatarColor = col;
+        renderColorPicker();
+        updateProfilePreview();
+      };
+      box.appendChild(btn);
+    });
+  }
+
+  async function compressAvatarFile(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const objUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(objUrl);
+        const size = 160;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+        if (dataUrl.length > 140_000) {
+          reject(new Error("头像压缩后仍过大"));
+        } else {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        reject(new Error("图片读取失败"));
+      };
+      img.src = objUrl;
+    });
   }
 
   // =========================================================================
@@ -265,8 +429,11 @@
 
         case "conversation_update": {
           const conv = pkt.data;
-          const idx = state.conversations.findIndex((c) => c.room_id === conv.room_id);
-          if (idx >= 0) state.conversations.splice(idx, 1);
+          const existing = state.conversations.find((c) => c.room_id === conv.room_id);
+          if (existing && typeof conv.is_pinned !== "number") {
+            conv.is_pinned = existing.is_pinned || 0;
+          }
+          state.conversations = state.conversations.filter((c) => c.room_id !== conv.room_id);
           state.conversations.unshift(conv);
 
           if (state.activeRoom && state.activeRoom.roomId === conv.room_id) {
@@ -285,6 +452,19 @@
             }
           }
           renderSidebar();
+          break;
+        }
+
+        case "conversation_pinned": {
+          const updated = pkt.data;
+          const idx = state.conversations.findIndex((c) => c.room_id === updated.room_id);
+          if (idx >= 0) {
+            state.conversations[idx].is_pinned = updated.is_pinned;
+          } else {
+            state.conversations.push(updated);
+          }
+          renderSidebar();
+          if (!$("info-drawer").classList.contains("hidden")) renderDrawer();
           break;
         }
 
@@ -307,6 +487,17 @@
           }
           break;
         }
+
+        case "incoming_call":
+          handleIncomingCall(pkt);
+          break;
+
+        case "call_ended":
+          if (rtcState.incoming && rtcState.incoming.roomId === pkt.roomId) {
+            hideIncomingCall();
+            showToast("对方已取消通话", "info");
+          }
+          break;
 
         case "friend_request":
           showToast(`${pkt.from} 请求添加你为好友`, "info");
@@ -388,9 +579,12 @@
     listEl.innerHTML = "";
 
     if (state.activeTab === "chats") {
-      const filtered = state.conversations.filter((c) =>
-        c.display_name.toLowerCase().includes(keyword)
-      );
+      const sorted = [...state.conversations].sort((a, b) => {
+        const pinDiff = (b.is_pinned || 0) - (a.is_pinned || 0);
+        if (pinDiff !== 0) return pinDiff;
+        return (b.last_time || 0) - (a.last_time || 0);
+      });
+      const filtered = sorted.filter((c) => c.display_name.toLowerCase().includes(keyword));
       if (filtered.length === 0) {
         listEl.innerHTML = `<div class="list-section-title">暂无会话，去好友或群聊tab发起对话</div>`;
         return;
@@ -398,16 +592,24 @@
       filtered.forEach((c) => {
         const div = document.createElement("div");
         const isActive = state.activeRoom?.roomId === c.room_id;
-        div.className = `list-item ${isActive ? "active" : ""}`;
+        div.className = `list-item ${isActive ? "active" : ""} ${c.is_pinned ? "pinned" : ""}`;
         const mentionHtml = c.mention_count > 0 ? `<span class="item-mention">[有人@你]</span>` : "";
         const badgeHtml = c.unread_count > 0 ? `<span class="badge">${c.unread_count}</span>` : "";
-        const prefix = c.room_type === "group" ? "#" : (c.display_name[0]?.toUpperCase() || "U");
+        const pinHtml = c.is_pinned ? `<span class="pin-tag">📌</span>` : "";
+
+        let avatarInner = "";
+        if (c.room_type === "group") {
+          avatarInner = "#";
+        } else {
+          const friend = state.friends.find((f) => f.uid === c.target_id);
+          avatarInner = renderAvatarHtml(c.display_name, c.avatar_color, friend?.avatarUrl || "");
+        }
 
         div.innerHTML = `
-          <div class="avatar" style="background:${escapeHtml(c.avatar_color)}">${escapeHtml(prefix)}</div>
+          <div class="avatar" style="background:${escapeHtml(c.avatar_color)}">${avatarInner}</div>
           <div class="item-body">
             <div class="item-top">
-              <span class="item-name">${escapeHtml(c.display_name)}</span>
+              <span class="item-name">${pinHtml}${escapeHtml(c.display_name)}</span>
               <span class="item-time">${formatTime(c.last_time)}</span>
             </div>
             <div class="item-bottom">
@@ -418,11 +620,13 @@
         `;
         div.addEventListener("click", () => {
           const grp = c.room_type === "group" ? state.groups.find((g) => g.id === c.target_id) : null;
+          const friend = c.room_type === "dm" ? state.friends.find((f) => f.uid === c.target_id) : null;
           openRoom({
             type: c.room_type,
             targetId: c.target_id,
-            name: grp ? grp.name : c.display_name,
-            avatarColor: c.avatar_color,
+            name: grp ? grp.name : friend ? friend.nickname : c.display_name,
+            avatarColor: friend?.avatarColor || c.avatar_color,
+            avatarUrl: friend?.avatarUrl || "",
             notice: grp?.notice || "",
             inviteCode: grp?.inviteCode || "",
           });
@@ -443,7 +647,7 @@
           const div = document.createElement("div");
           div.className = "list-item";
           div.innerHTML = `
-            <div class="avatar" style="background:${escapeHtml(req.avatarColor)}">${escapeHtml(req.nickname[0]?.toUpperCase())}</div>
+            <div class="avatar" style="background:${escapeHtml(req.avatarColor)}">${renderAvatarHtml(req.nickname, req.avatarColor, req.avatarUrl)}</div>
             <div class="item-body">
               <div class="item-name">${escapeHtml(req.nickname)}</div>
               <div class="item-preview">@${escapeHtml(req.username)}</div>
@@ -477,7 +681,7 @@
           const div = document.createElement("div");
           div.className = `list-item ${state.activeRoom?.roomId === roomId ? "active" : ""}`;
           div.innerHTML = `
-            <div class="avatar" style="background:${escapeHtml(f.avatarColor)}">${escapeHtml(f.nickname[0]?.toUpperCase())}</div>
+            <div class="avatar" style="background:${escapeHtml(f.avatarColor)}">${renderAvatarHtml(f.nickname, f.avatarColor, f.avatarUrl)}</div>
             <div class="item-body">
               <div class="item-name">${escapeHtml(f.nickname)}</div>
               <div class="item-preview">@${escapeHtml(f.username)}</div>
@@ -489,6 +693,7 @@
               targetId: f.uid,
               name: f.nickname,
               avatarColor: f.avatarColor,
+              avatarUrl: f.avatarUrl || "",
             });
           });
           listEl.appendChild(div);
@@ -543,11 +748,15 @@
   // =========================================================================
   // 打开聊天房间与 Room WebSocket
   // =========================================================================
-  async function openRoom({ type, targetId, name, avatarColor, notice = "", inviteCode = "" }) {
+  async function openRoom({ type, targetId, name, avatarColor, avatarUrl = "", notice = "", inviteCode = "" }) {
     stopVoiceRecording(true);
+    if (rtcState.active && !rtcState.pendingAccept) {
+      endCallCleanup(true);
+    }
+
     const roomId = type === "dm" ? makeDmRoomId(state.user.uid, targetId) : makeGroupRoomId(targetId);
 
-    state.activeRoom = { roomId, type, targetId, name, avatarColor, notice, inviteCode };
+    state.activeRoom = { roomId, type, targetId, name, avatarColor, avatarUrl, notice, inviteCode };
     state.messages = [];
     state.hasMoreHistory = true;
     state.onlineUsers = [];
@@ -556,16 +765,24 @@
     state.roomRetry = 0;
     clearReply();
     $("info-drawer").classList.add("hidden");
+    $("room-search-bar").classList.add("hidden");
+    $("room-search-results").classList.add("hidden");
+    $("room-search-input").value = "";
 
     $("empty-state").classList.add("hidden");
     $("chat-view").classList.remove("hidden");
     $("app-screen").classList.add("mobile-chat-open");
 
-    $("room-avatar").textContent = type === "group" ? "#" : (name[0]?.toUpperCase() || "U");
-    $("room-avatar").style.backgroundColor = avatarColor || "#5865F2";
+    if (type === "group") {
+      setAvatarElement($("room-avatar"), "#", avatarColor || "#3BA55C", "");
+    } else {
+      setAvatarElement($("room-avatar"), name, avatarColor, avatarUrl);
+    }
     $("room-title").textContent = name;
     $("room-subtitle").textContent = "正在连接...";
     $("mention-btn").classList.toggle("hidden", type !== "group");
+    $("call-audio-btn").classList.toggle("hidden", type !== "dm");
+    $("call-video-btn").classList.toggle("hidden", type !== "dm");
 
     if (type === "group" && notice) {
       $("group-notice-bar").classList.remove("hidden");
@@ -590,6 +807,7 @@
     try {
       const data = await api(`/api/groups/${encodeURIComponent(groupId)}/members`);
       state.groupMembers = data.members || [];
+      renderMessages(false);
       if (!$("info-drawer").classList.contains("hidden")) {
         renderDrawer();
       }
@@ -619,11 +837,22 @@
       state.roomPingTimer = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event: "ping" }));
       }, 30000);
+
+      // 若是点击“接听全局来电”进房的，连接成功后立即发出 rtc_accept 握手
+      if (rtcState.active && rtcState.pendingAccept && rtcState.roomId === roomId) {
+        rtcState.pendingAccept = false;
+        ws.send(JSON.stringify({ event: "rtc_accept", callType: rtcState.callType }));
+      }
     };
 
     ws.onmessage = (e) => {
       const pkt = JSON.parse(e.data);
       if (!state.activeRoom || state.activeRoom.roomId !== roomId) return;
+
+      if (typeof pkt.event === "string" && pkt.event.startsWith("rtc_")) {
+        handleRoomRtcSignal(pkt);
+        return;
+      }
 
       switch (pkt.event) {
         case "history": {
@@ -711,7 +940,6 @@
       clearInterval(state.roomPingTimer);
       if (!state.activeRoom || state.activeRoom.roomId !== roomId || !state.token) return;
 
-      // 先探测是否因已删好友/被踢出群(403)导致连接被拒，避免死循环重连
       try {
         const probeRes = await fetch(
           `/api/rooms/${encodeURIComponent(roomId)}/history?beforeId=1`,
@@ -736,7 +964,7 @@
           return;
         }
       } catch {
-        // 断网情况走下方自动重连
+        // 断网重连
       }
 
       if (!state.activeRoom || state.activeRoom.roomId !== roomId || !state.token) return;
@@ -763,7 +991,327 @@
   }
 
   // =========================================================================
-  // 渲染消息列表 & 历史消息分页加载
+  // WebRTC 1对1 实时语音 / 视频通话
+  // =========================================================================
+  async function startCall(callType) {
+    if (!state.activeRoom || state.activeRoom.type !== "dm") return;
+    if (!state.roomWs || state.roomWs.readyState !== WebSocket.OPEN) {
+      showToast("连接未就绪，请稍候", "error");
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+      showToast("当前浏览器不支持音视频通话", "error");
+      return;
+    }
+    if (rtcState.active) return;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: callType === "video",
+      });
+
+      rtcState.active = true;
+      rtcState.callType = callType;
+      rtcState.localStream = stream;
+      rtcState.roomId = state.activeRoom.roomId;
+      rtcState.peerUid = state.activeRoom.targetId;
+      rtcState.peerName = state.activeRoom.name;
+      rtcState.peerColor = state.activeRoom.avatarColor;
+      rtcState.peerAvatarUrl = state.activeRoom.avatarUrl || "";
+      rtcState.pendingAccept = false;
+      rtcState.pendingIce = [];
+      rtcState.muted = false;
+      rtcState.camOff = false;
+
+      showCallOverlay("正在呼叫对方...");
+      state.roomWs.send(JSON.stringify({ event: "rtc_invite", callType }));
+    } catch (err) {
+      showToast("无法获取麦克风/摄像头权限: " + (err.message || err), "error");
+    }
+  }
+
+  function handleIncomingCall(pkt) {
+    if (rtcState.active) {
+      // 忙线自动拒接
+      api("/api/rtc/reject", { method: "POST", body: { roomId: pkt.roomId } }).catch(() => {});
+      return;
+    }
+    rtcState.incoming = {
+      roomId: pkt.roomId,
+      fromUid: pkt.fromUid,
+      fromName: pkt.fromName,
+      avatarColor: pkt.avatarColor || "#5865F2",
+      avatarUrl: getUserAvatarUrl(pkt.fromUid),
+      callType: pkt.callType === "video" ? "video" : "audio",
+    };
+
+    setAvatarElement(
+      $("incoming-call-avatar"),
+      rtcState.incoming.fromName,
+      rtcState.incoming.avatarColor,
+      rtcState.incoming.avatarUrl
+    );
+    $("incoming-call-name").textContent = rtcState.incoming.fromName;
+    $("incoming-call-type").textContent =
+      rtcState.incoming.callType === "video" ? "邀请你进行视频通话..." : "邀请你进行语音通话...";
+    $("incoming-call-modal").classList.remove("hidden");
+
+    clearInterval(rtcState.ringTimer);
+    playNotifyBeep(660);
+    rtcState.ringTimer = setInterval(() => playNotifyBeep(660), 2000);
+  }
+
+  function hideIncomingCall() {
+    clearInterval(rtcState.ringTimer);
+    rtcState.incoming = null;
+    $("incoming-call-modal").classList.add("hidden");
+  }
+
+  async function acceptIncomingCall() {
+    const inc = rtcState.incoming;
+    if (!inc) return;
+    hideIncomingCall();
+
+    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+      showToast("当前浏览器不支持音视频通话", "error");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: inc.callType === "video",
+      });
+
+      rtcState.active = true;
+      rtcState.callType = inc.callType;
+      rtcState.localStream = stream;
+      rtcState.roomId = inc.roomId;
+      rtcState.peerUid = inc.fromUid;
+      rtcState.peerName = inc.fromName;
+      rtcState.peerColor = inc.avatarColor;
+      rtcState.peerAvatarUrl = inc.avatarUrl;
+      rtcState.pendingIce = [];
+      rtcState.muted = false;
+      rtcState.camOff = false;
+
+      showCallOverlay("正在连接通话...");
+
+      if (state.activeRoom?.roomId === inc.roomId && state.roomWs?.readyState === WebSocket.OPEN) {
+        rtcState.pendingAccept = false;
+        state.roomWs.send(JSON.stringify({ event: "rtc_accept", callType: inc.callType }));
+      } else {
+        rtcState.pendingAccept = true;
+        await openRoom({
+          type: "dm",
+          targetId: inc.fromUid,
+          name: inc.fromName,
+          avatarColor: inc.avatarColor,
+          avatarUrl: inc.avatarUrl,
+        });
+      }
+    } catch (err) {
+      showToast("无法开启麦克风/摄像头: " + (err.message || err), "error");
+      api("/api/rtc/reject", { method: "POST", body: { roomId: inc.roomId } }).catch(() => {});
+    }
+  }
+
+  async function rejectIncomingCall() {
+    const inc = rtcState.incoming;
+    if (!inc) return;
+    hideIncomingCall();
+
+    if (state.activeRoom?.roomId === inc.roomId && state.roomWs?.readyState === WebSocket.OPEN) {
+      state.roomWs.send(JSON.stringify({ event: "rtc_reject" }));
+    } else {
+      api("/api/rtc/reject", { method: "POST", body: { roomId: inc.roomId } }).catch(() => {});
+    }
+  }
+
+  function createPeerConnection() {
+    if (rtcState.pc) {
+      rtcState.pc.close();
+    }
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    rtcState.pc = pc;
+
+    if (rtcState.localStream) {
+      rtcState.localStream.getTracks().forEach((track) => {
+        pc.addTrack(track, rtcState.localStream);
+      });
+    }
+
+    pc.onicecandidate = (e) => {
+      if (e.candidate && state.roomWs?.readyState === WebSocket.OPEN) {
+        state.roomWs.send(JSON.stringify({ event: "rtc_ice", candidate: e.candidate }));
+      }
+    };
+
+    pc.ontrack = (e) => {
+      const [remoteStream] = e.streams;
+      if (!remoteStream) return;
+      if (rtcState.callType === "video") {
+        $("remote-video").srcObject = remoteStream;
+      } else {
+        $("remote-audio").srcObject = remoteStream;
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "connected") {
+        onCallConnected();
+      } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+        if (pc.connectionState === "failed") {
+          showToast("通话连接失败（受限于网络穿透）", "error");
+          endCallCleanup(true);
+        }
+      }
+    };
+
+    return pc;
+  }
+
+  function onCallConnected() {
+    $("call-status-text").textContent = "通话中";
+    $("call-timer").classList.remove("hidden");
+    if (rtcState.callType === "video") {
+      $("remote-video").classList.remove("hidden");
+      $("call-audio-stage").classList.add("hidden");
+    }
+    if (!rtcState.timer) {
+      rtcState.seconds = 0;
+      $("call-timer").textContent = "00:00";
+      rtcState.timer = setInterval(() => {
+        rtcState.seconds += 1;
+        $("call-timer").textContent = formatDuration(rtcState.seconds);
+      }, 1000);
+    }
+  }
+
+  async function handleRoomRtcSignal(pkt) {
+    switch (pkt.event) {
+      case "rtc_invite":
+        handleIncomingCall(pkt);
+        break;
+
+      case "rtc_accept": {
+        if (!rtcState.active) return;
+        $("call-status-text").textContent = "对方已接听，连接中...";
+        const pc = createPeerConnection();
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        state.roomWs.send(
+          JSON.stringify({ event: "rtc_offer", sdp: offer, callType: rtcState.callType })
+        );
+        break;
+      }
+
+      case "rtc_offer": {
+        if (!rtcState.active) return;
+        const pc = createPeerConnection();
+        await pc.setRemoteDescription(new RTCSessionDescription(pkt.sdp));
+        for (const c of rtcState.pendingIce) {
+          await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+        }
+        rtcState.pendingIce = [];
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        state.roomWs.send(JSON.stringify({ event: "rtc_answer", sdp: answer }));
+        break;
+      }
+
+      case "rtc_answer": {
+        if (!rtcState.pc) return;
+        await rtcState.pc.setRemoteDescription(new RTCSessionDescription(pkt.sdp));
+        for (const c of rtcState.pendingIce) {
+          await rtcState.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+        }
+        rtcState.pendingIce = [];
+        break;
+      }
+
+      case "rtc_ice": {
+        if (!pkt.candidate) return;
+        if (rtcState.pc && rtcState.pc.remoteDescription) {
+          await rtcState.pc.addIceCandidate(new RTCIceCandidate(pkt.candidate)).catch(() => {});
+        } else {
+          rtcState.pendingIce.push(pkt.candidate);
+        }
+        break;
+      }
+
+      case "rtc_reject":
+        showToast("对方已拒绝通话", "info");
+        endCallCleanup(false);
+        break;
+
+      case "rtc_hangup":
+        if (rtcState.incoming && rtcState.incoming.roomId === pkt.roomId) {
+          hideIncomingCall();
+        }
+        if (rtcState.active) {
+          showToast("对方已挂断", "info");
+          endCallCleanup(false);
+        }
+        break;
+    }
+  }
+
+  function showCallOverlay(statusText) {
+    setAvatarElement(
+      $("call-peer-avatar"),
+      rtcState.peerName,
+      rtcState.peerColor,
+      rtcState.peerAvatarUrl
+    );
+    $("call-peer-name").textContent = rtcState.peerName;
+    $("call-status-text").textContent = statusText;
+    $("call-timer").classList.add("hidden");
+    $("call-audio-stage").classList.remove("hidden");
+    $("remote-video").classList.add("hidden");
+    $("call-mute-btn").classList.remove("active");
+    $("call-cam-btn").classList.remove("active");
+
+    if (rtcState.callType === "video") {
+      $("local-video").srcObject = rtcState.localStream;
+      $("local-video").classList.remove("hidden");
+      $("call-cam-btn").classList.remove("hidden");
+    } else {
+      $("local-video").classList.add("hidden");
+      $("call-cam-btn").classList.add("hidden");
+    }
+
+    $("call-modal").classList.remove("hidden");
+  }
+
+  function endCallCleanup(notifyPeer = false) {
+    if (notifyPeer && state.roomWs?.readyState === WebSocket.OPEN && state.activeRoom?.roomId === rtcState.roomId) {
+      state.roomWs.send(JSON.stringify({ event: "rtc_hangup" }));
+    }
+    clearInterval(rtcState.timer);
+    rtcState.timer = null;
+    rtcState.seconds = 0;
+    rtcState.active = false;
+    rtcState.pendingAccept = false;
+    rtcState.pendingIce = [];
+
+    if (rtcState.pc) {
+      rtcState.pc.close();
+      rtcState.pc = null;
+    }
+    if (rtcState.localStream) {
+      rtcState.localStream.getTracks().forEach((t) => t.stop());
+      rtcState.localStream = null;
+    }
+    $("local-video").srcObject = null;
+    $("remote-video").srcObject = null;
+    $("remote-audio").srcObject = null;
+    $("call-modal").classList.add("hidden");
+  }
+
+  // =========================================================================
+  // 渲染消息列表、历史加载与关键词搜索
   // =========================================================================
   async function loadMoreHistory() {
     if (!state.activeRoom || state.loadingHistory || !state.hasMoreHistory || state.messages.length === 0) return;
@@ -788,6 +1336,48 @@
       showToast(err.message, "error");
     } finally {
       state.loadingHistory = false;
+    }
+  }
+
+  async function searchRoomMessages() {
+    if (!state.activeRoom) return;
+    const q = $("room-search-input").value.trim();
+    const resBox = $("room-search-results");
+    if (!q) {
+      resBox.classList.add("hidden");
+      return;
+    }
+    resBox.classList.remove("hidden");
+    resBox.innerHTML = `<div class="search-result-meta">搜索中...</div>`;
+
+    try {
+      const data = await api(`/api/rooms/${encodeURIComponent(state.activeRoom.roomId)}/search?q=${encodeURIComponent(q)}`);
+      const rows = data.messages || [];
+      resBox.innerHTML = "";
+      if (rows.length === 0) {
+        resBox.innerHTML = `<div class="search-result-meta">没有找到包含「${escapeHtml(q)}」的消息</div>`;
+        return;
+      }
+      rows.forEach((m) => {
+        const div = document.createElement("div");
+        div.className = "search-result-item";
+        div.innerHTML = `
+          <div class="search-result-meta">${escapeHtml(m.nickname)} · ${formatTime(m.created_at)}</div>
+          <div>${escapeHtml(m.content)}</div>
+        `;
+        div.onclick = () => {
+          const targetEl = $("messages-list").querySelector(`[data-msg-id="${m.id}"]`);
+          if (targetEl) {
+            targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+            $("room-search-results").classList.add("hidden");
+          } else {
+            showToast("该消息在更早的历史记录中，请点击顶部加载更早消息", "info");
+          }
+        };
+        resBox.appendChild(div);
+      });
+    } catch (err) {
+      resBox.innerHTML = `<div class="search-result-meta">${escapeHtml(err.message)}</div>`;
     }
   }
 
@@ -881,8 +1471,9 @@
           ? `<div class="msg-read-status">${state.peerReadId >= msg.id ? "✓✓ 对方已读" : "✓ 已送达"}</div>`
           : "";
 
+      const msgAvatarUrl = getUserAvatarUrl(msg.uid);
       row.innerHTML = `
-        <div class="avatar" style="background:${escapeHtml(msg.avatar_color)}">${escapeHtml(msg.nickname[0]?.toUpperCase() || "U")}</div>
+        <div class="avatar" style="background:${escapeHtml(msg.avatar_color)}">${renderAvatarHtml(msg.nickname, msg.avatar_color, msgAvatarUrl)}</div>
         <div class="msg-content-wrap">
           <div class="msg-meta">
             <span class="msg-author">${escapeHtml(msg.nickname)}</span>
@@ -1053,16 +1644,8 @@
     }
   }
 
-  function formatVoiceSeconds(sec) {
-    const m = String(Math.floor(sec / 60)).padStart(2, "0");
-    const s = String(sec % 60).padStart(2, "0");
-    return `${m}:${s}`;
-  }
-
   async function startVoiceRecording() {
-    if (voiceState.recorder && voiceState.recorder.state === "recording") {
-      return;
-    }
+    if (voiceState.recorder && voiceState.recorder.state === "recording") return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
       showToast("当前浏览器不支持录音，请换 Chrome/Edge 或系统新版浏览器", "error");
       return;
@@ -1143,7 +1726,7 @@
 
       voiceState.timer = setInterval(() => {
         voiceState.seconds += 1;
-        $("voice-timer").textContent = formatVoiceSeconds(voiceState.seconds);
+        $("voice-timer").textContent = formatDuration(voiceState.seconds);
         if (voiceState.seconds >= 60) {
           stopVoiceRecording(false);
         }
@@ -1189,11 +1772,11 @@
     const popup = $("mention-popup");
     popup.innerHTML = "";
 
-    const addOption = (uid, nickname, color = "#f0b232") => {
+    const addOption = (uid, nickname, color = "#f0b232", avatarUrl = "") => {
       const div = document.createElement("div");
       div.className = "mention-option";
       div.innerHTML = `
-        <div class="avatar" style="width:24px;height:24px;font-size:11px;background:${escapeHtml(color)}">${escapeHtml(nickname[0])}</div>
+        <div class="avatar" style="width:24px;height:24px;font-size:11px;background:${escapeHtml(color)}">${renderAvatarHtml(nickname, color, avatarUrl)}</div>
         <span>${escapeHtml(nickname)}</span>
       `;
       div.onclick = () => {
@@ -1214,31 +1797,60 @@
     addOption("all", "所有人", "#f0b232");
     state.groupMembers
       .filter((m) => m.uid !== state.user.uid)
-      .forEach((m) => addOption(m.uid, m.nickname, m.avatarColor));
+      .forEach((m) => addOption(m.uid, m.nickname, m.avatarColor, m.avatarUrl));
 
     popup.classList.remove("hidden");
   }
 
   // =========================================================================
-  // 右侧抽屉：房间详情、群成员管理
+  // 右侧抽屉：房间详情、置顶会话、群成员管理
   // =========================================================================
   function renderDrawer() {
     if (!state.activeRoom) return;
     const drawer = $("drawer-content");
     drawer.innerHTML = "";
 
+    const conv = state.conversations.find((c) => c.room_id === state.activeRoom.roomId);
+    const isPinned = Boolean(conv && conv.is_pinned);
+
+    const pinBtn = document.createElement("button");
+    pinBtn.className = "btn-secondary full-width";
+    pinBtn.textContent = isPinned ? "📌 取消置顶此会话" : "📌 置顶此会话";
+    pinBtn.onclick = async () => {
+      try {
+        await api(`/api/conversations/${encodeURIComponent(state.activeRoom.roomId)}/pin`, {
+          method: "POST",
+          body: {
+            roomType: state.activeRoom.type,
+            targetId: state.activeRoom.targetId,
+            displayName: state.activeRoom.name,
+            avatarColor: state.activeRoom.avatarColor,
+          },
+        });
+        showToast(isPinned ? "已取消置顶" : "已置顶该会话", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    };
+
     if (state.activeRoom.type === "dm") {
       $("drawer-title").textContent = "好友详情";
-      drawer.innerHTML = `
-        <div class="drawer-block" style="text-align:center;">
-          <div class="avatar" style="width:60px;height:60px;font-size:24px;margin:0 auto 10px;background:${escapeHtml(state.activeRoom.avatarColor)}">
-            ${escapeHtml(state.activeRoom.name[0]?.toUpperCase())}
-          </div>
-          <div style="font-weight:700;font-size:16px;">${escapeHtml(state.activeRoom.name)}</div>
+      const infoBlock = document.createElement("div");
+      infoBlock.className = "drawer-block";
+      infoBlock.style.textAlign = "center";
+      infoBlock.innerHTML = `
+        <div class="avatar" style="width:64px;height:64px;font-size:24px;margin:0 auto 10px;background:${escapeHtml(state.activeRoom.avatarColor)}">
+          ${renderAvatarHtml(state.activeRoom.name, state.activeRoom.avatarColor, state.activeRoom.avatarUrl)}
         </div>
-        <button id="unfriend-btn" class="btn-danger full-width">删除好友</button>
+        <div style="font-weight:700;font-size:16px;">${escapeHtml(state.activeRoom.name)}</div>
       `;
-      $("unfriend-btn").onclick = async () => {
+      drawer.appendChild(infoBlock);
+      drawer.appendChild(pinBtn);
+
+      const unfriendBtn = document.createElement("button");
+      unfriendBtn.className = "btn-danger full-width";
+      unfriendBtn.textContent = "删除好友";
+      unfriendBtn.onclick = async () => {
         if (!confirm(`确定删除好友 ${state.activeRoom.name} 吗？`)) return;
         const targetId = state.activeRoom.targetId;
         const roomId = state.activeRoom.roomId;
@@ -1248,10 +1860,13 @@
         closeActiveRoom();
         await loadFriends();
       };
+      drawer.appendChild(unfriendBtn);
       return;
     }
 
     $("drawer-title").textContent = "群聊信息";
+    drawer.appendChild(pinBtn);
+
     const grp = state.groups.find((g) => g.id === state.activeRoom.targetId) || {};
     const myMember = state.groupMembers.find((m) => m.uid === state.user.uid);
     const isAdmin = myMember && (myMember.role === "owner" || myMember.role === "admin");
@@ -1310,7 +1925,7 @@
       item.innerHTML = `
         <div class="member-left">
           <span class="status-dot ${isOnline ? "online" : "offline"}"></span>
-          <div class="avatar" style="width:26px;height:26px;font-size:11px;background:${escapeHtml(m.avatarColor)}">${escapeHtml(m.nickname[0])}</div>
+          <div class="avatar" style="width:26px;height:26px;font-size:11px;background:${escapeHtml(m.avatarColor)}">${renderAvatarHtml(m.nickname, m.avatarColor, m.avatarUrl)}</div>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(m.nickname)}</span>
           <span class="member-role ${m.role}">${m.role === "owner" ? "群主" : "管理"}</span>
           ${isMuted ? `<span style="font-size:10px;color:var(--red)">禁言中</span>` : ""}
@@ -1377,9 +1992,96 @@
     });
 
     $("sidebar-search").addEventListener("input", renderSidebar);
-
     $("mobile-back-btn").addEventListener("click", () => {
       $("app-screen").classList.remove("mobile-chat-open");
+    });
+
+    // 主题切换
+    $("theme-toggle-btn").addEventListener("click", () => {
+      applyTheme(state.theme === "dark" ? "light" : "dark");
+    });
+    $("theme-dark-opt").addEventListener("click", () => applyTheme("dark"));
+    $("theme-light-opt").addEventListener("click", () => applyTheme("light"));
+
+    // 个人资料弹窗
+    $("open-profile-trigger").addEventListener("click", openProfileModal);
+    $("open-profile-btn").addEventListener("click", openProfileModal);
+    $("profile-nickname-input").addEventListener("input", updateProfilePreview);
+    $("profile-upload-avatar-btn").addEventListener("click", () => $("profile-avatar-input").click());
+    $("profile-avatar-input").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      e.target.value = "";
+      try {
+        profileDraft.avatarUrl = await compressAvatarFile(file);
+        updateProfilePreview();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+    $("profile-clear-avatar-btn").addEventListener("click", () => {
+      profileDraft.avatarUrl = "";
+      updateProfilePreview();
+    });
+    $("save-profile-btn").addEventListener("click", async () => {
+      const nickname = $("profile-nickname-input").value.trim();
+      if (!nickname) return showToast("请输入昵称", "error");
+      try {
+        $("save-profile-btn").disabled = true;
+        const data = await api("/api/auth/profile", {
+          method: "POST",
+          body: {
+            nickname,
+            avatarColor: profileDraft.avatarColor,
+            avatarUrl: profileDraft.avatarUrl,
+          },
+        });
+        state.token = data.token;
+        state.user = data.user;
+        localStorage.setItem("edgechat_token", data.token);
+        renderMyProfileHeader();
+        renderMessages(false);
+        $("profile-modal").classList.add("hidden");
+        showToast("个人资料已保存", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      } finally {
+        $("save-profile-btn").disabled = false;
+      }
+    });
+
+    // 通话按钮与控制
+    $("call-audio-btn").addEventListener("click", () => startCall("audio"));
+    $("call-video-btn").addEventListener("click", () => startCall("video"));
+    $("accept-call-btn").addEventListener("click", acceptIncomingCall);
+    $("reject-call-btn").addEventListener("click", rejectIncomingCall);
+    $("call-hangup-btn").addEventListener("click", () => endCallCleanup(true));
+    $("call-mute-btn").addEventListener("click", () => {
+      if (!rtcState.localStream) return;
+      rtcState.muted = !rtcState.muted;
+      rtcState.localStream.getAudioTracks().forEach((t) => (t.enabled = !rtcState.muted));
+      $("call-mute-btn").classList.toggle("active", rtcState.muted);
+    });
+    $("call-cam-btn").addEventListener("click", () => {
+      if (!rtcState.localStream) return;
+      rtcState.camOff = !rtcState.camOff;
+      rtcState.localStream.getVideoTracks().forEach((t) => (t.enabled = !rtcState.camOff));
+      $("call-cam-btn").classList.toggle("active", rtcState.camOff);
+    });
+
+    // 房间内搜索
+    $("toggle-search-btn").addEventListener("click", () => {
+      const bar = $("room-search-bar");
+      bar.classList.toggle("hidden");
+      if (!bar.classList.contains("hidden")) $("room-search-input").focus();
+    });
+    $("close-search-btn").addEventListener("click", () => {
+      $("room-search-bar").classList.add("hidden");
+      $("room-search-results").classList.add("hidden");
+    });
+    $("room-search-btn").addEventListener("click", searchRoomMessages);
+    $("room-search-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") searchRoomMessages();
     });
 
     $("room-info-btn").addEventListener("click", () => {
@@ -1494,7 +2196,7 @@
           const item = document.createElement("div");
           item.className = "list-item";
           item.innerHTML = `
-            <div class="avatar" style="background:${escapeHtml(u.avatar_color)}">${escapeHtml(u.nickname[0]?.toUpperCase())}</div>
+            <div class="avatar" style="background:${escapeHtml(u.avatar_color)}">${renderAvatarHtml(u.nickname, u.avatar_color, u.avatar_url)}</div>
             <div class="item-body">
               <div class="item-name">${escapeHtml(u.nickname)}</div>
               <div class="item-preview">@${escapeHtml(u.username)}</div>
@@ -1560,8 +2262,19 @@
   // 启动入口
   // =========================================================================
   async function bootstrap() {
+    applyTheme(state.theme);
     initAuthEvents();
     initAppEvents();
+
+    // 获取注册配置（是否开启了邀请码注册）
+    api("/api/auth/config")
+      .then((cfg) => {
+        state.requireInviteCode = Boolean(cfg.requireInviteCode);
+        if (state.authMode === "register") {
+          $("register-code-group").classList.toggle("hidden", !state.requireInviteCode);
+        }
+      })
+      .catch(() => {});
 
     if (state.token) {
       try {
