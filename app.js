@@ -89,6 +89,9 @@
     seconds: 0,
     incoming: null,
     ringTimer: null,
+    isCaller: false,
+    callLogged: false,
+    callStatus: "",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -1046,6 +1049,9 @@
       rtcState.pendingIce = [];
       rtcState.muted = false;
       rtcState.camOff = false;
+      rtcState.isCaller = true;
+      rtcState.callLogged = false;
+      rtcState.callStatus = "calling";
 
       showCallOverlay("正在呼叫对方...");
       state.roomWs.send(JSON.stringify({ event: "rtc_invite", callType }));
@@ -1120,6 +1126,9 @@
       rtcState.pendingIce = [];
       rtcState.muted = false;
       rtcState.camOff = false;
+      rtcState.isCaller = false;
+      rtcState.callLogged = false;
+      rtcState.callStatus = "connecting";
 
       showCallOverlay("正在连接通话...");
 
@@ -1204,6 +1213,7 @@
   }
 
   function onCallConnected() {
+    rtcState.callStatus = "connected";
     $("call-status-text").textContent = "通话中";
     $("call-timer").classList.remove("hidden");
     if (rtcState.callType === "video") {
@@ -1273,6 +1283,7 @@
       }
 
       case "rtc_reject":
+        rtcState.callStatus = "rejected";
         showToast("对方已拒绝通话", "info");
         endCallCleanup(false);
         break;
@@ -1320,12 +1331,32 @@
     if (notifyPeer && state.roomWs?.readyState === WebSocket.OPEN && state.activeRoom?.roomId === rtcState.roomId) {
       state.roomWs.send(JSON.stringify({ event: "rtc_hangup" }));
     }
+
+    // 自动在聊天房间内生成一条通话记录（由发起方统一落库广播，防止重复）
+    if (rtcState.isCaller && !rtcState.callLogged && rtcState.roomId) {
+      rtcState.callLogged = true;
+      let status = "cancelled";
+      if (rtcState.seconds > 0 || rtcState.callStatus === "connected") {
+        status = "completed";
+      } else if (rtcState.callStatus === "rejected") {
+        status = "rejected";
+      }
+      const callData = {
+        callType: rtcState.callType || "audio",
+        status,
+        duration: rtcState.seconds || 0,
+      };
+      sendChatMessage("call", JSON.stringify(callData));
+    }
+
     clearInterval(rtcState.timer);
     rtcState.timer = null;
     rtcState.seconds = 0;
     rtcState.active = false;
     rtcState.pendingAccept = false;
     rtcState.pendingIce = [];
+    rtcState.isCaller = false;
+    rtcState.callStatus = "";
 
     if (rtcState.pc) {
       rtcState.pc.close();
@@ -1460,7 +1491,33 @@
         const isAud = msg.msg_type === "audio" || (msg.msg_type === "text" && String(msg.content).startsWith("data:audio/"));
 
         let bodyHtml = "";
-        if (isImg) {
+        if (msg.msg_type === "call") {
+          let callInfo = { callType: "audio", status: "completed", duration: 0 };
+          try {
+            callInfo = JSON.parse(msg.content);
+          } catch {
+            // ignore
+          }
+          const isVideo = callInfo.callType === "video";
+          const icon = isVideo ? "📹" : "📞";
+          const typeName = isVideo ? "视频通话" : "语音通话";
+          let statusText = "";
+          if (callInfo.status === "completed") {
+            statusText = `通话时长 ${formatDuration(callInfo.duration || 0)}`;
+          } else if (callInfo.status === "cancelled") {
+            statusText = isMine ? "已取消" : "未接听";
+          } else if (callInfo.status === "rejected") {
+            statusText = isMine ? "对方已拒绝" : "已拒绝";
+          } else {
+            statusText = isMine ? "对方未接听" : "未接听";
+          }
+          bodyHtml = `
+            <div class="msg-call-wrap" title="点击重新呼叫" data-call-type="${isVideo ? "video" : "audio"}">
+              <span class="msg-call-icon">${icon}</span>
+              <span class="msg-call-text">${escapeHtml(typeName)} · ${escapeHtml(statusText)}</span>
+            </div>
+          `;
+        } else if (isImg) {
           if (!msg.content) {
             bodyHtml = `<div class="msg-bubble recalled">[图片已超过30天过期清理]</div>`;
           } else {
@@ -1483,14 +1540,17 @@
           bodyHtml = `<div>${formatRichText(msg.content)}</div>`;
         }
 
-        const canRecall = isMine && Date.now() - msg.created_at <= 120_000;
+        const canRecall = isMine && Date.now() - msg.created_at <= 120_000 && msg.msg_type !== "call";
         const myGroupMember =
           state.activeRoom?.type === "group"
             ? state.groupMembers.find((m) => m.uid === state.user.uid)
             : null;
         const isGroupAdmin = myGroupMember && (myGroupMember.role === "owner" || myGroupMember.role === "admin");
 
-        const actionsHtml = `
+        const actionsHtml =
+          msg.msg_type === "call"
+            ? ""
+            : `
           <div class="msg-actions">
             <button class="msg-action-btn reply-btn" title="回复">↩️</button>
             ${canRecall || isGroupAdmin ? `<button class="msg-action-btn recall-btn" title="撤回">🗑️</button>` : ""}
@@ -1523,6 +1583,14 @@
         </div>
       `;
 
+      // 绑定通话记录气泡点击一键回拨
+      const callWrap = row.querySelector(".msg-call-wrap");
+      if (callWrap && state.activeRoom?.type === "dm") {
+        callWrap.onclick = () => {
+          startCall(callWrap.dataset.callType || "audio");
+        };
+      }
+
       const img = row.querySelector(".msg-image");
       if (img) {
         img.onclick = () => {
@@ -1539,9 +1607,11 @@
               ? "[图片]"
               : msg.msg_type === "audio"
                 ? "[语音]"
-                : msg.msg_type === "file"
-                  ? `[文件] ${msg.file_name}`
-                  : msg.content.slice(0, 40);
+                : msg.msg_type === "call"
+                  ? "[通话记录]"
+                  : msg.msg_type === "file"
+                    ? `[文件] ${msg.file_name}`
+                    : msg.content.slice(0, 40);
           state.replyTo = { id: msg.id, nickname: msg.nickname, preview };
           $("reply-target-name").textContent = msg.nickname;
           $("reply-target-preview").textContent = preview;
@@ -1588,7 +1658,7 @@
   function sendChatMessage(msgType = "text", content = "", fileName = "") {
     try {
       if (!state.roomWs || state.roomWs.readyState !== WebSocket.OPEN) {
-        showToast("连接尚未就绪，请稍候", "error");
+        if (msgType !== "call") showToast("连接尚未就绪，请稍候", "error");
         return;
       }
       const text = msgType === "text" ? $("msg-input").value.trim() : content;
@@ -1626,7 +1696,7 @@
       }
       clearReply();
     } catch (err) {
-      showToast("发送出错: " + (err && err.message ? err.message : err), "error");
+      if (msgType !== "call") showToast("发送出错: " + (err && err.message ? err.message : err), "error");
     }
   }
 
@@ -1873,7 +1943,7 @@
       }
     };
 
-    // 2. 清空聊天记录按钮（私聊均可清空，群聊仅群主或管理可清空）
+    // 2. 清空聊天记录按钮
     const clearHistoryBtn = document.createElement("button");
     clearHistoryBtn.className = "btn-secondary full-width";
     clearHistoryBtn.style.color = "var(--red)";
