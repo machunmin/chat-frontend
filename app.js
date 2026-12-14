@@ -89,6 +89,9 @@
     seconds: 0,
     incoming: null,
     ringTimer: null,
+    isCaller: false,
+    callLogged: false,
+    callStatus: "",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -337,7 +340,7 @@
   }
 
   // =========================================================================
-  // 个人设置与账号注销模块
+  // 个人设置（改昵称、改头像、切换深浅主题）
   // =========================================================================
   function openProfileModal() {
     if (!state.user) return;
@@ -398,29 +401,6 @@
       };
       img.src = objUrl;
     });
-  }
-
-  async function deleteAccountAction() {
-    const confirmName = prompt(
-      `【危险操作】\n注销账号将永久删除您的所有聊天记录、好友关系及群组身份。\n请在下方输入您的当前昵称「${state.user.nickname}」以确认销毁：`
-    );
-    if (!confirmName) return;
-    if (confirmName.trim() !== state.user.nickname) {
-      showToast("输入昵称不匹配，注销已取消", "error");
-      return;
-    }
-
-    try {
-      $("delete-account-btn").disabled = true;
-      await api("/api/auth/delete-account", { method: "POST" });
-      showToast("账号已永久注销", "success");
-      logout();
-      $("profile-modal").classList.add("hidden");
-    } catch (err) {
-      showToast(err.message, "error");
-    } finally {
-      $("delete-account-btn").disabled = false;
-    }
   }
 
   // =========================================================================
@@ -896,6 +876,13 @@
           break;
         }
 
+        case "history_cleared": {
+          state.messages = [];
+          renderMessages(true);
+          showToast("聊天记录已被清空", "info");
+          break;
+        }
+
         case "message": {
           const msg = pkt.data;
           if (!state.messages.some((m) => m.id === msg.id)) {
@@ -919,15 +906,6 @@
             target.is_recalled = 1;
             target.content = "";
             renderMessages(false);
-          }
-          break;
-        }
-
-        case "history_cleared": {
-          if (pkt.roomId === state.activeRoom?.roomId) {
-            state.messages = [];
-            renderMessages(true);
-            showToast("聊天记录已被清空", "info");
           }
           break;
         }
@@ -1033,7 +1011,7 @@
         return;
       }
     } catch {
-      // 降级使用 STUN
+      // 降级使用默认 STUN
     }
     rtcState.iceServers = RTC_CONFIG.iceServers;
   }
@@ -1071,6 +1049,9 @@
       rtcState.pendingIce = [];
       rtcState.muted = false;
       rtcState.camOff = false;
+      rtcState.isCaller = true;
+      rtcState.callLogged = false;
+      rtcState.callStatus = "calling";
 
       showCallOverlay("正在呼叫对方...");
       state.roomWs.send(JSON.stringify({ event: "rtc_invite", callType }));
@@ -1145,6 +1126,9 @@
       rtcState.pendingIce = [];
       rtcState.muted = false;
       rtcState.camOff = false;
+      rtcState.isCaller = false;
+      rtcState.callLogged = false;
+      rtcState.callStatus = "connecting";
 
       showCallOverlay("正在连接通话...");
 
@@ -1229,6 +1213,7 @@
   }
 
   function onCallConnected() {
+    rtcState.callStatus = "connected";
     $("call-status-text").textContent = "通话中";
     $("call-timer").classList.remove("hidden");
     if (rtcState.callType === "video") {
@@ -1298,6 +1283,7 @@
       }
 
       case "rtc_reject":
+        rtcState.callStatus = "rejected";
         showToast("对方已拒绝通话", "info");
         endCallCleanup(false);
         break;
@@ -1345,12 +1331,32 @@
     if (notifyPeer && state.roomWs?.readyState === WebSocket.OPEN && state.activeRoom?.roomId === rtcState.roomId) {
       state.roomWs.send(JSON.stringify({ event: "rtc_hangup" }));
     }
+
+    // 由呼叫发起方负责向房间写入通话记录卡片
+    if (rtcState.isCaller && !rtcState.callLogged && rtcState.roomId) {
+      rtcState.callLogged = true;
+      let status = "cancelled";
+      if (rtcState.seconds > 0 || rtcState.callStatus === "connected") {
+        status = "completed";
+      } else if (rtcState.callStatus === "rejected") {
+        status = "rejected";
+      }
+      const callData = {
+        callType: rtcState.callType || "audio",
+        status,
+        duration: rtcState.seconds || 0,
+      };
+      sendChatMessage("call", JSON.stringify(callData));
+    }
+
     clearInterval(rtcState.timer);
     rtcState.timer = null;
     rtcState.seconds = 0;
     rtcState.active = false;
     rtcState.pendingAccept = false;
     rtcState.pendingIce = [];
+    rtcState.isCaller = false;
+    rtcState.callStatus = "";
 
     if (rtcState.pc) {
       rtcState.pc.close();
@@ -1367,7 +1373,7 @@
   }
 
   // =========================================================================
-  // 渲染消息列表、历史加载、关键词搜索与清空记录
+  // 渲染消息列表、历史加载与关键词搜索
   // =========================================================================
   async function loadMoreHistory() {
     if (!state.activeRoom || state.loadingHistory || !state.hasMoreHistory || state.messages.length === 0) return;
@@ -1481,33 +1487,81 @@
           ? `<div class="msg-quote" data-jump="${msg.reply_to_id}">回复 ${escapeHtml(msg.reply_to_name)}: ${escapeHtml(msg.reply_to_preview)}</div>`
           : "";
 
-        const isImg = msg.msg_type === "image" || (msg.msg_type === "text" && String(msg.content).startsWith("data:image/"));
-        const isAud = msg.msg_type === "audio" || (msg.msg_type === "text" && String(msg.content).startsWith("data:audio/"));
+        // 智能识别：无论是 'call' 类型还是内容以 {"callType" 开头的旧记录，都统一渲染为卡片
+        const isCall =
+          msg.msg_type === "call" ||
+          (typeof msg.content === "string" && msg.content.trim().startsWith('{"callType"'));
+
+        const isImg =
+          !isCall &&
+          (msg.msg_type === "image" ||
+            (msg.msg_type === "text" && String(msg.content).startsWith("data:image/")));
+
+        const isAud =
+          !isCall &&
+          (msg.msg_type === "audio" ||
+            (msg.msg_type === "text" && String(msg.content).startsWith("data:audio/")));
 
         let bodyHtml = "";
-        if (isImg) {
-          bodyHtml = `<img class="msg-image" src="${escapeHtml(msg.content)}" alt="图片" />`;
-        } else if (isAud) {
+        if (isCall) {
+          let callInfo = { callType: "audio", status: "completed", duration: 0 };
+          try {
+            callInfo = JSON.parse(msg.content);
+          } catch {
+            // ignore
+          }
+          const isVideo = callInfo.callType === "video";
+          const icon = isVideo ? "📹" : "📞";
+          const typeName = isVideo ? "视频通话" : "语音通话";
+          let statusText = "";
+          if (callInfo.status === "completed") {
+            statusText = `通话时长 ${formatDuration(callInfo.duration || 0)}`;
+          } else if (callInfo.status === "cancelled") {
+            statusText = isMine ? "已取消" : "未接听";
+          } else if (callInfo.status === "rejected") {
+            statusText = isMine ? "对方已拒绝" : "已拒绝";
+          } else {
+            statusText = isMine ? "对方未接听" : "未接听";
+          }
           bodyHtml = `
-            <div class="msg-audio-wrap">
-              <div class="msg-audio-meta">🎙️ 语音消息 ${msg.file_name ? `(${escapeHtml(msg.file_name)})` : ""}</div>
-              <audio class="msg-audio" controls preload="metadata" src="${escapeHtml(msg.content)}"></audio>
+            <div class="msg-call-wrap" title="点击重新呼叫" data-call-type="${isVideo ? "video" : "audio"}">
+              <span class="msg-call-icon">${icon}</span>
+              <span class="msg-call-text">${escapeHtml(typeName)} · ${escapeHtml(statusText)}</span>
             </div>
           `;
+        } else if (isImg) {
+          if (!msg.content) {
+            bodyHtml = `<div class="msg-bubble recalled">[图片已超过30天过期清理]</div>`;
+          } else {
+            bodyHtml = `<img class="msg-image" src="${escapeHtml(msg.content)}" alt="图片" />`;
+          }
+        } else if (isAud) {
+          if (!msg.content) {
+            bodyHtml = `<div class="msg-bubble recalled">[语音已超过30天过期清理]</div>`;
+          } else {
+            bodyHtml = `
+              <div class="msg-audio-wrap">
+                <div class="msg-audio-meta">🎙️ 语音消息 ${msg.file_name ? `(${escapeHtml(msg.file_name)})` : ""}</div>
+                <audio class="msg-audio" controls preload="metadata" src="${escapeHtml(msg.content)}"></audio>
+              </div>
+            `;
+          }
         } else if (msg.msg_type === "file") {
           bodyHtml = `<a class="msg-file-link" href="${escapeHtml(msg.content)}" target="_blank" download="${escapeHtml(msg.file_name)}">📄 ${escapeHtml(msg.file_name || "下载文件")}</a>`;
         } else {
           bodyHtml = `<div>${formatRichText(msg.content)}</div>`;
         }
 
-        const canRecall = isMine && Date.now() - msg.created_at <= 120_000;
+        const canRecall = isMine && Date.now() - msg.created_at <= 120_000 && !isCall;
         const myGroupMember =
           state.activeRoom?.type === "group"
             ? state.groupMembers.find((m) => m.uid === state.user.uid)
             : null;
         const isGroupAdmin = myGroupMember && (myGroupMember.role === "owner" || myGroupMember.role === "admin");
 
-        const actionsHtml = `
+        const actionsHtml = isCall
+          ? ""
+          : `
           <div class="msg-actions">
             <button class="msg-action-btn reply-btn" title="回复">↩️</button>
             ${canRecall || isGroupAdmin ? `<button class="msg-action-btn recall-btn" title="撤回">🗑️</button>` : ""}
@@ -1540,6 +1594,14 @@
         </div>
       `;
 
+      // 绑定通话记录气泡点击一键回拨
+      const callWrap = row.querySelector(".msg-call-wrap");
+      if (callWrap && state.activeRoom?.type === "dm") {
+        callWrap.onclick = () => {
+          startCall(callWrap.dataset.callType || "audio");
+        };
+      }
+
       const img = row.querySelector(".msg-image");
       if (img) {
         img.onclick = () => {
@@ -1556,9 +1618,11 @@
               ? "[图片]"
               : msg.msg_type === "audio"
                 ? "[语音]"
-                : msg.msg_type === "file"
-                  ? `[文件] ${msg.file_name}`
-                  : msg.content.slice(0, 40);
+                : msg.msg_type === "call"
+                  ? "[通话记录]"
+                  : msg.msg_type === "file"
+                    ? `[文件] ${msg.file_name}`
+                    : msg.content.slice(0, 40);
           state.replyTo = { id: msg.id, nickname: msg.nickname, preview };
           $("reply-target-name").textContent = msg.nickname;
           $("reply-target-preview").textContent = preview;
@@ -1605,7 +1669,7 @@
   function sendChatMessage(msgType = "text", content = "", fileName = "") {
     try {
       if (!state.roomWs || state.roomWs.readyState !== WebSocket.OPEN) {
-        showToast("连接尚未就绪，请稍候", "error");
+        if (msgType !== "call") showToast("连接尚未就绪，请稍候", "error");
         return;
       }
       const text = msgType === "text" ? $("msg-input").value.trim() : content;
@@ -1643,7 +1707,7 @@
       }
       clearReply();
     } catch (err) {
-      showToast("发送出错: " + (err && err.message ? err.message : err), "error");
+      if (msgType !== "call") showToast("发送出错: " + (err && err.message ? err.message : err), "error");
     }
   }
 
@@ -1855,11 +1919,11 @@
       .filter((m) => m.uid !== state.user.uid)
       .forEach((m) => addOption(m.uid, m.nickname, m.avatarColor, m.avatarUrl));
 
-    popup.classList.add("hidden");
+    popup.classList.remove("hidden");
   }
 
   // =========================================================================
-  // 右侧抽屉：房间详情、置顶会话、清空记录与群成员管理
+  // 右侧抽屉：房间详情、置顶会话、一键清空记录、群成员管理
   // =========================================================================
   function renderDrawer() {
     if (!state.activeRoom) return;
@@ -1889,17 +1953,19 @@
       }
     };
 
-    // 清空聊天记录按钮
     const clearHistoryBtn = document.createElement("button");
     clearHistoryBtn.className = "btn-secondary full-width";
-    clearHistoryBtn.style.color = "var(--yellow)";
-    clearHistoryBtn.textContent = "🧹 清空本房间聊天记录";
+    clearHistoryBtn.style.color = "var(--red)";
+    clearHistoryBtn.textContent = "🗑️ 清空聊天记录";
     clearHistoryBtn.onclick = async () => {
-      if (!confirm("确定清空本房间的所有聊天记录吗？此操作不可恢复。")) return;
+      const tip =
+        state.activeRoom.type === "group"
+          ? "确定要清空全群所有历史记录吗？所有群成员的记录将被同步清空！"
+          : "确定要清空与该好友的聊天记录吗？此操作将彻底删除记录！";
+      if (!confirm(tip)) return;
       try {
         await api(`/api/rooms/${encodeURIComponent(state.activeRoom.roomId)}/clear`, { method: "POST" });
         showToast("聊天记录已清空", "success");
-        $("info-drawer").classList.add("hidden");
       } catch (err) {
         showToast(err.message, "error");
       }
@@ -1939,11 +2005,14 @@
 
     $("drawer-title").textContent = "群聊信息";
     drawer.appendChild(pinBtn);
-    drawer.appendChild(clearHistoryBtn);
 
     const grp = state.groups.find((g) => g.id === state.activeRoom.targetId) || {};
     const myMember = state.groupMembers.find((m) => m.uid === state.user.uid);
     const isAdmin = myMember && (myMember.role === "owner" || myMember.role === "admin");
+
+    if (isAdmin) {
+      drawer.appendChild(clearHistoryBtn);
+    }
 
     const codeBlock = document.createElement("div");
     codeBlock.className = "drawer-block";
@@ -2121,9 +2190,6 @@
         $("save-profile-btn").disabled = false;
       }
     });
-
-    // 绑定注销账号按钮事件
-    $("delete-account-btn").addEventListener("click", deleteAccountAction);
 
     $("call-audio-btn").addEventListener("click", () => startCall("audio"));
     $("call-video-btn").addEventListener("click", () => startCall("video"));
