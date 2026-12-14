@@ -1332,7 +1332,7 @@
       state.roomWs.send(JSON.stringify({ event: "rtc_hangup" }));
     }
 
-    // 自动在聊天房间内生成一条通话记录（由发起方统一落库广播，防止重复）
+    // 由呼叫发起方负责向房间写入通话记录卡片
     if (rtcState.isCaller && !rtcState.callLogged && rtcState.roomId) {
       rtcState.callLogged = true;
       let status = "cancelled";
@@ -1487,11 +1487,23 @@
           ? `<div class="msg-quote" data-jump="${msg.reply_to_id}">回复 ${escapeHtml(msg.reply_to_name)}: ${escapeHtml(msg.reply_to_preview)}</div>`
           : "";
 
-        const isImg = msg.msg_type === "image" || (msg.msg_type === "text" && String(msg.content).startsWith("data:image/"));
-        const isAud = msg.msg_type === "audio" || (msg.msg_type === "text" && String(msg.content).startsWith("data:audio/"));
+        // 智能识别：无论是 'call' 类型还是内容以 {"callType" 开头的旧记录，都统一渲染为卡片
+        const isCall =
+          msg.msg_type === "call" ||
+          (typeof msg.content === "string" && msg.content.trim().startsWith('{"callType"'));
+
+        const isImg =
+          !isCall &&
+          (msg.msg_type === "image" ||
+            (msg.msg_type === "text" && String(msg.content).startsWith("data:image/")));
+
+        const isAud =
+          !isCall &&
+          (msg.msg_type === "audio" ||
+            (msg.msg_type === "text" && String(msg.content).startsWith("data:audio/")));
 
         let bodyHtml = "";
-        if (msg.msg_type === "call") {
+        if (isCall) {
           let callInfo = { callType: "audio", status: "completed", duration: 0 };
           try {
             callInfo = JSON.parse(msg.content);
@@ -1540,17 +1552,16 @@
           bodyHtml = `<div>${formatRichText(msg.content)}</div>`;
         }
 
-        const canRecall = isMine && Date.now() - msg.created_at <= 120_000 && msg.msg_type !== "call";
+        const canRecall = isMine && Date.now() - msg.created_at <= 120_000 && !isCall;
         const myGroupMember =
           state.activeRoom?.type === "group"
             ? state.groupMembers.find((m) => m.uid === state.user.uid)
             : null;
         const isGroupAdmin = myGroupMember && (myGroupMember.role === "owner" || myGroupMember.role === "admin");
 
-        const actionsHtml =
-          msg.msg_type === "call"
-            ? ""
-            : `
+        const actionsHtml = isCall
+          ? ""
+          : `
           <div class="msg-actions">
             <button class="msg-action-btn reply-btn" title="回复">↩️</button>
             ${canRecall || isGroupAdmin ? `<button class="msg-action-btn recall-btn" title="撤回">🗑️</button>` : ""}
@@ -1922,7 +1933,6 @@
     const conv = state.conversations.find((c) => c.room_id === state.activeRoom.roomId);
     const isPinned = Boolean(conv && conv.is_pinned);
 
-    // 1. 置顶会话按钮
     const pinBtn = document.createElement("button");
     pinBtn.className = "btn-secondary full-width";
     pinBtn.textContent = isPinned ? "📌 取消置顶此会话" : "📌 置顶此会话";
@@ -1943,7 +1953,6 @@
       }
     };
 
-    // 2. 清空聊天记录按钮
     const clearHistoryBtn = document.createElement("button");
     clearHistoryBtn.className = "btn-secondary full-width";
     clearHistoryBtn.style.color = "var(--red)";
@@ -1994,7 +2003,6 @@
       return;
     }
 
-    // 群聊详情
     $("drawer-title").textContent = "群聊信息";
     drawer.appendChild(pinBtn);
 
