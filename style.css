@@ -639,6 +639,25 @@ input:focus, textarea:focus {
   box-shadow: none;
 }
 
+/* 微信风格通话记录卡片样式 */
+.msg-call-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+  padding: 2px 0;
+}
+.msg-call-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+.msg-call-text {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 .msg-quote {
   background: var(--quote-bg);
   border-left: 3px solid var(--yellow);
