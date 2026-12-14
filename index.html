@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="EdgeChat" />
-  <link rel="stylesheet" href="/style.css?v=7" />
+  <link rel="stylesheet" href="/style.css?v=6" />
 </head>
 <body>
   <!-- 全局 Toast 通知容器 -->
@@ -233,11 +233,36 @@
           </div>
         </div>
         <button id="save-profile-btn" class="btn-primary full-width">保存资料</button>
+        <hr class="divider" />
+        <button id="open-delete-account-btn" class="btn-danger full-width">⚠️ 注销账号（永久删除）</button>
       </div>
     </div>
   </div>
 
-  <!-- 4. 添加好友弹窗 -->
+  <!-- 4. 注销账号二次确认弹窗 -->
+  <div id="delete-account-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 style="color: var(--red);">⚠️ 永久注销账号</h3>
+        <button class="icon-btn close-modal-btn" data-close="delete-account-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.5;">
+          注销后将<strong>永久删除</strong>你的账号、全部好友关系、自动退出群聊（群主将自动转让或解散），且<strong>无法恢复</strong>！
+        </p>
+        <div class="form-group">
+          <label>请输入当前登录密码以确认注销</label>
+          <input type="password" id="delete-account-password" placeholder="输入当前密码" />
+        </div>
+        <div style="display: flex; gap: 10px;">
+          <button class="btn-secondary flex-1 close-modal-btn" data-close="delete-account-modal">取消</button>
+          <button id="confirm-delete-account-btn" class="btn-danger flex-1">确认永久注销</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. 添加好友弹窗 -->
   <div id="add-friend-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-header">
@@ -254,7 +279,7 @@
     </div>
   </div>
 
-  <!-- 5. 创建群聊 / 邀请码加群弹窗 -->
+  <!-- 6. 创建群聊 / 邀请码加群弹窗 -->
   <div id="group-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-header">
@@ -280,7 +305,7 @@
     </div>
   </div>
 
-  <!-- 6. 来电提示弹窗 -->
+  <!-- 7. 来电提示弹窗 -->
   <div id="incoming-call-modal" class="modal hidden">
     <div class="modal-card call-ring-card">
       <div id="incoming-call-avatar" class="avatar" style="width:72px;height:72px;font-size:28px;margin:0 auto 12px;">A</div>
@@ -293,7 +318,7 @@
     </div>
   </div>
 
-  <!-- 7. 通话进行中全屏界面 -->
+  <!-- 8. 通话进行中全屏界面 -->
   <div id="call-modal" class="call-overlay hidden">
     <video id="remote-video" class="remote-video hidden" autoplay playsinline></video>
     <video id="local-video" class="local-video hidden" autoplay playsinline muted></video>
@@ -313,14 +338,14 @@
     </div>
   </div>
 
-  <!-- 8. 图片放大灯箱 -->
+  <!-- 9. 图片放大灯箱 -->
   <div id="image-modal" class="modal hidden">
     <div class="lightbox-wrap">
       <img id="lightbox-img" src="" alt="preview" />
     </div>
   </div>
 
-  <script src="/app.js?v=7"></script>
+  <script src="/app.js?v=6"></script>
   <script>
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(function () {});
