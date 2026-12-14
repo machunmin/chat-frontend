@@ -1012,7 +1012,7 @@
   }
 
   // =========================================================================
-  // WebRTC 1对1 实时语音 / 视频通话（集成 Turnix 中继）
+  // WebRTC 1对1 实时语音 / 视频通话（集成 Turnix 中继与通话记录上报）
   // =========================================================================
   async function refreshIceServers() {
     try {
@@ -1225,6 +1225,10 @@
       $("call-audio-stage").classList.add("hidden");
     }
     if (!rtcState.timer) {
+      // 上报服务端开始计时，以便挂断后准确生成通话时长记录
+      if (state.roomWs && state.roomWs.readyState === WebSocket.OPEN) {
+        state.roomWs.send(JSON.stringify({ event: "rtc_connected" }));
+      }
       rtcState.seconds = 0;
       $("call-timer").textContent = "00:00";
       rtcState.timer = setInterval(() => {
@@ -1464,6 +1468,7 @@
 
       const isImg = msg.msg_type === "image" || (msg.msg_type === "text" && String(msg.content).startsWith("data:image/"));
       const isAud = msg.msg_type === "audio" || (msg.msg_type === "text" && String(msg.content).startsWith("data:audio/"));
+      const isCall = msg.msg_type === "call";
 
       let bubbleContent = "";
       if (msg.is_recalled) {
@@ -1486,13 +1491,15 @@
               <audio class="msg-audio" controls preload="metadata" src="${escapeHtml(msg.content)}"></audio>
             </div>
           `;
+        } else if (isCall) {
+          bodyHtml = `<div style="font-weight:500;">${escapeHtml(msg.content)}</div>`;
         } else if (msg.msg_type === "file") {
           bodyHtml = `<a class="msg-file-link" href="${escapeHtml(msg.content)}" target="_blank" download="${escapeHtml(msg.file_name)}">📄 ${escapeHtml(msg.file_name || "下载文件")}</a>`;
         } else {
           bodyHtml = `<div>${formatRichText(msg.content)}</div>`;
         }
 
-        const canRecall = isMine && Date.now() - msg.created_at <= 120_000;
+        const canRecall = !isCall && isMine && Date.now() - msg.created_at <= 120_000;
         const myGroupMember =
           state.activeRoom?.type === "group"
             ? state.groupMembers.find((m) => m.uid === state.user.uid)
@@ -1502,7 +1509,7 @@
         const actionsHtml = `
           <div class="msg-actions">
             <button class="msg-action-btn reply-btn" title="回复">↩️</button>
-            ${canRecall || isGroupAdmin ? `<button class="msg-action-btn recall-btn" title="撤回">🗑️</button>` : ""}
+            ${!isCall && (canRecall || isGroupAdmin) ? `<button class="msg-action-btn recall-btn" title="撤回">🗑️</button>` : ""}
           </div>
         `;
 
@@ -1548,9 +1555,11 @@
               ? "[图片]"
               : isAud
                 ? "[语音]"
-                : msg.msg_type === "file"
-                  ? `[文件] ${msg.file_name}`
-                  : msg.content.slice(0, 40);
+                : isCall
+                  ? msg.content.slice(0, 40)
+                  : msg.msg_type === "file"
+                    ? `[文件] ${msg.file_name}`
+                    : msg.content.slice(0, 40);
           state.replyTo = { id: msg.id, nickname: msg.nickname, preview };
           $("reply-target-name").textContent = msg.nickname;
           $("reply-target-preview").textContent = preview;
@@ -2122,7 +2131,6 @@
       }
     });
 
-    // 注销账号流程
     $("open-delete-account-btn").addEventListener("click", () => {
       $("profile-modal").classList.add("hidden");
       $("delete-account-password").value = "";
