@@ -873,6 +873,13 @@
           break;
         }
 
+        case "history_cleared": {
+          state.messages = [];
+          renderMessages(true);
+          showToast("聊天记录已被清空", "info");
+          break;
+        }
+
         case "message": {
           const msg = pkt.data;
           if (!state.messages.some((m) => m.id === msg.id)) {
@@ -991,7 +998,7 @@
   }
 
   // =========================================================================
-  // WebRTC 1对1 实时语音 / 视频通话（集成 Turnix 中继）
+  // WebRTC 1对1 实时语音 / 视频通话
   // =========================================================================
   async function refreshIceServers() {
     try {
@@ -1454,14 +1461,22 @@
 
         let bodyHtml = "";
         if (isImg) {
-          bodyHtml = `<img class="msg-image" src="${escapeHtml(msg.content)}" alt="图片" />`;
+          if (!msg.content) {
+            bodyHtml = `<div class="msg-bubble recalled">[图片已超过30天过期清理]</div>`;
+          } else {
+            bodyHtml = `<img class="msg-image" src="${escapeHtml(msg.content)}" alt="图片" />`;
+          }
         } else if (isAud) {
-          bodyHtml = `
-            <div class="msg-audio-wrap">
-              <div class="msg-audio-meta">🎙️ 语音消息 ${msg.file_name ? `(${escapeHtml(msg.file_name)})` : ""}</div>
-              <audio class="msg-audio" controls preload="metadata" src="${escapeHtml(msg.content)}"></audio>
-            </div>
-          `;
+          if (!msg.content) {
+            bodyHtml = `<div class="msg-bubble recalled">[语音已超过30天过期清理]</div>`;
+          } else {
+            bodyHtml = `
+              <div class="msg-audio-wrap">
+                <div class="msg-audio-meta">🎙️ 语音消息 ${msg.file_name ? `(${escapeHtml(msg.file_name)})` : ""}</div>
+                <audio class="msg-audio" controls preload="metadata" src="${escapeHtml(msg.content)}"></audio>
+              </div>
+            `;
+          }
         } else if (msg.msg_type === "file") {
           bodyHtml = `<a class="msg-file-link" href="${escapeHtml(msg.content)}" target="_blank" download="${escapeHtml(msg.file_name)}">📄 ${escapeHtml(msg.file_name || "下载文件")}</a>`;
         } else {
@@ -1827,7 +1842,7 @@
   }
 
   // =========================================================================
-  // 右侧抽屉：房间详情、置顶会话、群成员管理
+  // 右侧抽屉：房间详情、置顶会话、一键清空记录、群成员管理
   // =========================================================================
   function renderDrawer() {
     if (!state.activeRoom) return;
@@ -1837,6 +1852,7 @@
     const conv = state.conversations.find((c) => c.room_id === state.activeRoom.roomId);
     const isPinned = Boolean(conv && conv.is_pinned);
 
+    // 1. 置顶会话按钮
     const pinBtn = document.createElement("button");
     pinBtn.className = "btn-secondary full-width";
     pinBtn.textContent = isPinned ? "📌 取消置顶此会话" : "📌 置顶此会话";
@@ -1857,6 +1873,25 @@
       }
     };
 
+    // 2. 清空聊天记录按钮（私聊均可清空，群聊仅群主或管理可清空）
+    const clearHistoryBtn = document.createElement("button");
+    clearHistoryBtn.className = "btn-secondary full-width";
+    clearHistoryBtn.style.color = "var(--red)";
+    clearHistoryBtn.textContent = "🗑️ 清空聊天记录";
+    clearHistoryBtn.onclick = async () => {
+      const tip =
+        state.activeRoom.type === "group"
+          ? "确定要清空全群所有历史记录吗？所有群成员的记录将被同步清空！"
+          : "确定要清空与该好友的聊天记录吗？此操作将彻底删除记录！";
+      if (!confirm(tip)) return;
+      try {
+        await api(`/api/rooms/${encodeURIComponent(state.activeRoom.roomId)}/clear`, { method: "POST" });
+        showToast("聊天记录已清空", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    };
+
     if (state.activeRoom.type === "dm") {
       $("drawer-title").textContent = "好友详情";
       const infoBlock = document.createElement("div");
@@ -1870,6 +1905,7 @@
       `;
       drawer.appendChild(infoBlock);
       drawer.appendChild(pinBtn);
+      drawer.appendChild(clearHistoryBtn);
 
       const unfriendBtn = document.createElement("button");
       unfriendBtn.className = "btn-danger full-width";
@@ -1888,12 +1924,17 @@
       return;
     }
 
+    // 群聊详情
     $("drawer-title").textContent = "群聊信息";
     drawer.appendChild(pinBtn);
 
     const grp = state.groups.find((g) => g.id === state.activeRoom.targetId) || {};
     const myMember = state.groupMembers.find((m) => m.uid === state.user.uid);
     const isAdmin = myMember && (myMember.role === "owner" || myMember.role === "admin");
+
+    if (isAdmin) {
+      drawer.appendChild(clearHistoryBtn);
+    }
 
     const codeBlock = document.createElement("div");
     codeBlock.className = "drawer-block";
