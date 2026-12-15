@@ -323,7 +323,6 @@
     };
   }
 
-  // 同步当前配置至 DOM 输入框
   function syncPushConfigToDom() {
     if ($("push-enabled-toggle")) {
       $("push-enabled-toggle").checked = pushConfigDraft.enabled;
@@ -334,7 +333,6 @@
     renderPushFormFields(pushConfigDraft.channel, pushConfigDraft.config);
   }
 
-  // 加载推送设置：先用本地缓存瞬时回填，再从 D1 接口拉取最新配置校准
   async function loadPushConfig() {
     try {
       const local = localStorage.getItem("edgechat_push_config");
@@ -1712,10 +1710,12 @@
         } else if (isCall) {
           const isVideoCall = msg.file_name === "video" || String(msg.content).includes("视频");
           const callIcon = isVideoCall ? "📹" : "📞";
+          // 去除后端已有的 emoji 前缀，彻底避免双图标叠放问题
+          const cleanCallText = String(msg.content || "").replace(/^[📞📹]\s*/, "");
           bodyHtml = `
             <div class="msg-call-wrap" data-call-type="${isVideoCall ? "video" : "audio"}">
               <span class="msg-call-icon">${callIcon}</span>
-              <span class="msg-call-text">${escapeHtml(msg.content)}</span>
+              <span class="msg-call-text">${escapeHtml(cleanCallText)}</span>
             </div>
           `;
         } else if (msg.msg_type === "file") {
@@ -1738,13 +1738,13 @@
           </div>
         `;
 
-        // 私聊中的通话气泡支持直接点击气泡回拨
+        // 通话卡片挂载自适应小胶囊与直接点击手势
         const isDm = state.activeRoom?.type === "dm";
-        const callClickableClass = isCall && isDm ? "msg-call-clickable" : "";
+        const callBubbleClasses = isCall ? `msg-call-bubble ${isDm ? "msg-call-clickable" : ""}` : "";
 
         bubbleContent = `
           <div class="msg-bubble-wrap">
-            <div class="msg-bubble ${callClickableClass}">${quoteHtml}${bodyHtml}</div>
+            <div class="msg-bubble ${callBubbleClasses}">${quoteHtml}${bodyHtml}</div>
             ${actionsHtml}
           </div>
         `;
@@ -1768,7 +1768,7 @@
         </div>
       `;
 
-      // 绑定直接点击整个通话气泡一键回拨
+      // 直接点击通话气泡本身即可直接发起回拨呼叫（无多余文字按钮）
       if (isCall && state.activeRoom?.type === "dm") {
         const callBubble = row.querySelector(".msg-bubble.msg-call-clickable");
         if (callBubble) {
