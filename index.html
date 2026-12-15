@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="EdgeChat" />
-  <link rel="stylesheet" href="/style.css?v=6" />
+  <link rel="stylesheet" href="/style.css?v=7" />
 </head>
 <body>
   <!-- 全局 Toast 通知容器 -->
@@ -23,7 +23,7 @@
       <div class="auth-logo">
         <div class="logo-icon">💬</div>
         <h1>EdgeChat</h1>
-        <p>私人实时聊天 · 支持音视频通话</p>
+        <p>私人实时聊天 · 支持音视频通话与离线推送</p>
       </div>
 
       <div class="auth-tabs">
@@ -63,7 +63,7 @@
   <div id="app-screen" class="app-container hidden">
     <aside class="sidebar">
       <div class="sidebar-header">
-        <div id="open-profile-trigger" class="my-profile clickable" title="点击修改头像与昵称">
+        <div id="open-profile-trigger" class="my-profile clickable" title="点击修改头像与个人设置">
           <div id="my-avatar" class="avatar">U</div>
           <div class="my-meta">
             <div id="my-nickname" class="my-name">用户名</div>
@@ -75,7 +75,7 @@
         </div>
         <div class="sidebar-header-actions">
           <button id="theme-toggle-btn" class="icon-btn" title="切换深浅主题">🌙</button>
-          <button id="open-profile-btn" class="icon-btn" title="个人设置">⚙️</button>
+          <button id="open-profile-btn" class="icon-btn" title="个人与推送设置">⚙️</button>
           <button id="logout-btn" class="icon-btn" title="退出登录">🚪</button>
         </div>
       </div>
@@ -108,7 +108,7 @@
       <div id="empty-state" class="empty-state">
         <div class="empty-icon">💬</div>
         <h2>选择一个会话开始聊天</h2>
-        <p>支持 1对1 音视频通话、多人实时群聊、图片/语音发送与历史搜索</p>
+        <p>支持 1对1 音视频通话、多人实时群聊、离线多渠道推送与历史搜索</p>
       </div>
 
       <div id="chat-view" class="chat-view hidden">
@@ -201,7 +201,7 @@
     </aside>
   </div>
 
-  <!-- 3. 个人资料与主题设置弹窗 -->
+  <!-- 3. 个人资料与离线推送设置弹窗 -->
   <div id="profile-modal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-header">
@@ -209,32 +209,85 @@
         <button class="icon-btn close-modal-btn" data-close="profile-modal">✕</button>
       </div>
       <div class="modal-body">
-        <div class="profile-avatar-editor">
-          <div id="profile-avatar-preview" class="avatar" style="width:68px;height:68px;font-size:26px;">U</div>
-          <div class="profile-avatar-btns">
-            <button id="profile-upload-avatar-btn" class="btn-secondary">上传头像图片</button>
-            <button id="profile-clear-avatar-btn" class="btn-secondary">恢复默认字母</button>
-            <input type="file" id="profile-avatar-input" accept="image/*" class="hidden" />
+        <!-- 标签页切换 -->
+        <div class="modal-tabs">
+          <button class="modal-tab-btn active" data-profile-tab="basic">基本资料</button>
+          <button class="modal-tab-btn" data-profile-tab="push">离线推送设置</button>
+        </div>
+
+        <!-- 3.1 基本资料面板 -->
+        <div id="profile-panel-basic" class="modal-section">
+          <div class="profile-avatar-editor">
+            <div id="profile-avatar-preview" class="avatar" style="width:68px;height:68px;font-size:26px;">U</div>
+            <div class="profile-avatar-btns">
+              <button id="profile-upload-avatar-btn" class="btn-secondary">上传头像图片</button>
+              <button id="profile-clear-avatar-btn" class="btn-secondary">恢复默认字母</button>
+              <input type="file" id="profile-avatar-input" accept="image/*" class="hidden" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>头像背景色</label>
+            <div id="profile-color-picker" class="color-picker"></div>
+          </div>
+          <div class="form-group">
+            <label>显示昵称</label>
+            <input type="text" id="profile-nickname-input" maxlength="24" placeholder="输入昵称" />
+          </div>
+          <div class="form-group">
+            <label>外观主题</label>
+            <div class="theme-switch-row">
+              <button id="theme-dark-opt" class="btn-secondary flex-1">🌙 深色主题</button>
+              <button id="theme-light-opt" class="btn-secondary flex-1">☀️ 浅色主题</button>
+            </div>
+          </div>
+          <button id="save-profile-btn" class="btn-primary full-width">保存资料</button>
+          <hr class="divider" />
+          <button id="open-delete-account-btn" class="btn-danger full-width">⚠️ 注销账号（永久删除）</button>
+        </div>
+
+        <!-- 3.2 离线推送设置面板 -->
+        <div id="profile-panel-push" class="modal-section hidden">
+          <div class="push-switch-card">
+            <div class="push-switch-info">
+              <strong>开启离线消息推送</strong>
+              <span>完全离线且为首条未读消息时通知</span>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="push-enabled-toggle" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="push-notice-box">
+            <strong>💡 频率保护：</strong>离线时仅对该会话的<strong>第一条</strong>未读消息推送。格式为：<code>[房间名] 昵称：向您发送消息(消息类型)</code>，待您上线阅读后才会激活下一轮推送。
+          </div>
+
+          <div class="push-form-card">
+            <div class="form-group">
+              <label>选择推送渠道</label>
+              <select id="push-channel-select">
+                <option value="bark">Bark (iOS 苹果推送)</option>
+                <option value="pushplus">PushPlus (微信推送)</option>
+                <option value="serverchan">Server酱·Turbo (微信推送)</option>
+                <option value="dingtalk">钉钉群机器人</option>
+                <option value="wecom">企业微信群机器人</option>
+                <option value="feishu">飞书自定义机器人</option>
+                <option value="discord">Discord Webhook</option>
+                <option value="telegram">Telegram Bot</option>
+                <option value="webhook">通用自定义 JSON POST</option>
+                <option value="email">邮件推送 (Resend / REST API)</option>
+              </select>
+            </div>
+
+            <!-- 动态渲染各渠道专属输入表单 -->
+            <div id="push-dynamic-inputs" class="modal-section"></div>
+
+            <div class="push-actions">
+              <button id="test-push-btn" class="btn-secondary">发送测试消息</button>
+              <button id="save-push-btn" class="btn-primary">保存推送设置</button>
+            </div>
           </div>
         </div>
-        <div class="form-group">
-          <label>头像背景色</label>
-          <div id="profile-color-picker" class="color-picker"></div>
-        </div>
-        <div class="form-group">
-          <label>显示昵称</label>
-          <input type="text" id="profile-nickname-input" maxlength="24" placeholder="输入昵称" />
-        </div>
-        <div class="form-group">
-          <label>外观主题</label>
-          <div class="theme-switch-row">
-            <button id="theme-dark-opt" class="btn-secondary flex-1">🌙 深色主题</button>
-            <button id="theme-light-opt" class="btn-secondary flex-1">☀️ 浅色主题</button>
-          </div>
-        </div>
-        <button id="save-profile-btn" class="btn-primary full-width">保存资料</button>
-        <hr class="divider" />
-        <button id="open-delete-account-btn" class="btn-danger full-width">⚠️ 注销账号（永久删除）</button>
       </div>
     </div>
   </div>
@@ -345,7 +398,7 @@
     </div>
   </div>
 
-  <script src="/app.js?v=6"></script>
+  <script src="/app.js?v=7"></script>
   <script>
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(function () {});
