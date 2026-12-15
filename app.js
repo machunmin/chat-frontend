@@ -1701,17 +1701,20 @@
         if (isImg) {
           bodyHtml = `<img class="msg-image" src="${escapeHtml(msg.content)}" alt="图片" />`;
         } else if (isAud) {
+          // 微信同款极简语音胶囊：仅显示声波图标与录音时长
+          const durText = msg.file_name || "语音";
           bodyHtml = `
-            <div class="msg-audio-wrap">
-              <div class="msg-audio-meta">🎙️ 语音消息 ${msg.file_name ? `(${escapeHtml(msg.file_name)})` : ""}</div>
-              <audio class="msg-audio" controls preload="metadata" src="${escapeHtml(msg.content)}"></audio>
+            <div class="msg-voice-wrap">
+              <span class="msg-voice-icon">🔊</span>
+              <span class="msg-voice-duration">${escapeHtml(durText)}</span>
+              <audio class="hidden-audio hidden" preload="auto" src="${escapeHtml(msg.content)}"></audio>
             </div>
           `;
         } else if (isCall) {
           const isVideoCall = msg.file_name === "video" || String(msg.content).includes("视频");
           const callIcon = isVideoCall ? "📹" : "📞";
-          // 去除后端已有的 emoji 前缀，彻底避免双图标叠放问题
-          const cleanCallText = String(msg.content || "").replace(/^[📞📹]\s*/, "");
+          // 使用正则 /u 完整匹配去除 Emoji 前缀，彻底杜绝 Unicode 截断导致的黑色问号菱形乱码 
+          const cleanCallText = String(msg.content || "").replace(/^(?:📞|📹)\s*/u, "");
           bodyHtml = `
             <div class="msg-call-wrap" data-call-type="${isVideoCall ? "video" : "audio"}">
               <span class="msg-call-icon">${callIcon}</span>
@@ -1738,13 +1741,15 @@
           </div>
         `;
 
-        // 通话卡片挂载自适应小胶囊与直接点击手势
+        // 通话气泡与语音气泡挂载专属微信紧凑型类名
         const isDm = state.activeRoom?.type === "dm";
         const callBubbleClasses = isCall ? `msg-call-bubble ${isDm ? "msg-call-clickable" : ""}` : "";
+        const voiceBubbleClass = isAud ? "msg-voice-bubble clickable" : "";
+        const extraBubbleClasses = [callBubbleClasses, voiceBubbleClass].filter(Boolean).join(" ");
 
         bubbleContent = `
           <div class="msg-bubble-wrap">
-            <div class="msg-bubble ${callBubbleClasses}">${quoteHtml}${bodyHtml}</div>
+            <div class="msg-bubble ${extraBubbleClasses}">${quoteHtml}${bodyHtml}</div>
             ${actionsHtml}
           </div>
         `;
@@ -1768,7 +1773,41 @@
         </div>
       `;
 
-      // 直接点击通话气泡本身即可直接发起回拨呼叫（无多余文字按钮）
+      // 1. 微信同款紧凑语音气泡：直接点击播放或暂停
+      if (isAud) {
+        const voiceBubble = row.querySelector(".msg-bubble.msg-voice-bubble");
+        const audioEl = row.querySelector(".hidden-audio");
+        if (voiceBubble && audioEl) {
+          voiceBubble.onclick = (e) => {
+            e.stopPropagation();
+            if (!audioEl.paused) {
+              audioEl.pause();
+              voiceBubble.classList.remove("playing");
+              return;
+            }
+            // 暂停聊天室中其他正在播放的语音
+            document.querySelectorAll("audio.hidden-audio").forEach((a) => {
+              if (a !== audioEl) {
+                a.pause();
+                a.currentTime = 0;
+                a.closest(".msg-voice-bubble")?.classList.remove("playing");
+              }
+            });
+            audioEl.currentTime = 0;
+            audioEl.play().then(() => {
+              voiceBubble.classList.add("playing");
+            }).catch(() => {
+              showToast("音频播放失败", "error");
+              voiceBubble.classList.remove("playing");
+            });
+
+            audioEl.onended = () => voiceBubble.classList.remove("playing");
+            audioEl.onpause = () => voiceBubble.classList.remove("playing");
+          };
+        }
+      }
+
+      // 2. 通话卡片：直接点击整个通话气泡发起一键回拨
       if (isCall && state.activeRoom?.type === "dm") {
         const callBubble = row.querySelector(".msg-bubble.msg-call-clickable");
         if (callBubble) {
