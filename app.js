@@ -271,7 +271,7 @@
   }
 
   // =========================================================================
-  // 离线推送设置：双重回显（本地缓存0ms立即回填 + 远端D1异步校准）
+  // 离线推送设置：双重回显（本地缓存 0ms 回填 + 云端 D1 校验）
   // =========================================================================
   function renderPushFormFields(channel, currentValues = {}) {
     const container = $("push-dynamic-inputs");
@@ -323,7 +323,7 @@
     };
   }
 
-  // 将当前内存中的推送配置同步至 DOM 输入框
+  // 同步当前配置至 DOM 输入框
   function syncPushConfigToDom() {
     if ($("push-enabled-toggle")) {
       $("push-enabled-toggle").checked = pushConfigDraft.enabled;
@@ -554,7 +554,7 @@
     connectInboxWs();
     await Promise.all([loadFriends(), loadGroups()]);
     renderSidebar();
-    loadPushConfig(); // 登录后预热拉取推送配置
+    loadPushConfig();
   }
 
   // =========================================================================
@@ -1710,7 +1710,14 @@
             </div>
           `;
         } else if (isCall) {
-          bodyHtml = `<div style="font-weight:500;">${escapeHtml(msg.content)}</div>`;
+          const isVideoCall = msg.file_name === "video" || String(msg.content).includes("视频");
+          const callIcon = isVideoCall ? "📹" : "📞";
+          bodyHtml = `
+            <div class="msg-call-wrap" data-call-type="${isVideoCall ? "video" : "audio"}">
+              <span class="msg-call-icon">${callIcon}</span>
+              <span class="msg-call-text">${escapeHtml(msg.content)}</span>
+            </div>
+          `;
         } else if (msg.msg_type === "file") {
           bodyHtml = `<a class="msg-file-link" href="${escapeHtml(msg.content)}" target="_blank" download="${escapeHtml(msg.file_name)}">📄 ${escapeHtml(msg.file_name || "下载文件")}</a>`;
         } else {
@@ -1731,9 +1738,13 @@
           </div>
         `;
 
+        // 私聊中的通话气泡支持直接点击气泡回拨
+        const isDm = state.activeRoom?.type === "dm";
+        const callClickableClass = isCall && isDm ? "msg-call-clickable" : "";
+
         bubbleContent = `
           <div class="msg-bubble-wrap">
-            <div class="msg-bubble">${quoteHtml}${bodyHtml}</div>
+            <div class="msg-bubble ${callClickableClass}">${quoteHtml}${bodyHtml}</div>
             ${actionsHtml}
           </div>
         `;
@@ -1756,6 +1767,18 @@
           ${readReceiptHtml}
         </div>
       `;
+
+      // 绑定直接点击整个通话气泡一键回拨
+      if (isCall && state.activeRoom?.type === "dm") {
+        const callBubble = row.querySelector(".msg-bubble.msg-call-clickable");
+        if (callBubble) {
+          callBubble.onclick = (e) => {
+            e.stopPropagation();
+            const isVideoCall = msg.file_name === "video" || String(msg.content).includes("视频");
+            startCall(isVideoCall ? "video" : "audio");
+          };
+        }
+      }
 
       const img = row.querySelector(".msg-image");
       if (img) {
