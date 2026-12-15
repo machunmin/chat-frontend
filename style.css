@@ -644,35 +644,67 @@ input:focus, textarea:focus, select:focus {
   box-shadow: none;
 }
 
-/* 微信风格通话记录气泡与直接点击回拨样式 */
-.msg-call-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  user-select: none;
-  font-weight: 500;
-  padding: 2px 0;
-}
-.msg-call-icon {
-  font-size: 18px;
-  line-height: 1;
-}
-.msg-call-text {
-  font-size: 13px;
-  line-height: 1.4;
+/* =========================================================================
+   微信同款紧凑自适应通话记录气泡样式
+   ========================================================================= */
+.msg-bubble.msg-call-bubble {
+  padding: 7px 13px !important;
+  border-radius: 8px !important;
+  width: fit-content !important;
+  max-width: 100% !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  line-height: 1.2 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
 }
 
-/* 整个通话气泡直接点击回拨的高亮与手势反馈 */
+.msg-row.mine .msg-bubble.msg-call-bubble {
+  border-top-left-radius: 8px !important;
+  border-top-right-radius: 2px !important;
+}
+
+.msg-row:not(.mine) .msg-bubble.msg-call-bubble {
+  border-top-left-radius: 2px !important;
+  border-top-right-radius: 8px !important;
+}
+
+.msg-call-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+  font-weight: 500;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.msg-call-icon {
+  font-size: 15px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+}
+
+.msg-call-text {
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* 直接点击通话气泡一键回拨手势反馈 */
 .msg-bubble.msg-call-clickable {
-  cursor: pointer;
-  transition: transform 0.1s ease, filter 0.15s ease;
+  cursor: pointer !important;
+  transition: transform 0.1s ease, filter 0.15s ease, box-shadow 0.15s ease;
 }
 .msg-bubble.msg-call-clickable:hover {
-  filter: brightness(1.1);
+  filter: brightness(1.08);
   transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15) !important;
 }
 .msg-bubble.msg-call-clickable:active {
   transform: translateY(1px);
+  filter: brightness(0.96);
 }
 
 .msg-quote {
