@@ -19,7 +19,7 @@
     ]
   };
 
-  // 10 种离线推送渠道表单字段定义
+  // 10 种离线推送渠道表单字段配置
   const PUSH_CHANNEL_FIELDS = {
     bark: [
       { key: "deviceKey", label: "Device Key (必填)", type: "text", placeholder: "例如: bArK_kEy_xxx", required: true },
@@ -271,7 +271,7 @@
   }
 
   // =========================================================================
-  // 离线推送设置：动态表单渲染、回显、保存与测试
+  // 离线推送设置：双重回显（本地缓存0ms立即回填 + 远端D1异步校准）
   // =========================================================================
   function renderPushFormFields(channel, currentValues = {}) {
     const container = $("push-dynamic-inputs");
@@ -323,23 +323,40 @@
     };
   }
 
+  // 将当前内存中的推送配置同步至 DOM 输入框
+  function syncPushConfigToDom() {
+    if ($("push-enabled-toggle")) {
+      $("push-enabled-toggle").checked = pushConfigDraft.enabled;
+    }
+    if ($("push-channel-select")) {
+      $("push-channel-select").value = pushConfigDraft.channel;
+    }
+    renderPushFormFields(pushConfigDraft.channel, pushConfigDraft.config);
+  }
+
+  // 加载推送设置：先用本地缓存瞬时回填，再从 D1 接口拉取最新配置校准
   async function loadPushConfig() {
     try {
-      const data = await api("/api/push/config");
-      pushConfigDraft.enabled = Boolean(data.enabled);
-      pushConfigDraft.channel = data.channel || "bark";
-      pushConfigDraft.config = data.config || {};
+      const local = localStorage.getItem("edgechat_push_config");
+      if (local) {
+        const parsed = JSON.parse(local);
+        pushConfigDraft.enabled = Boolean(parsed.enabled);
+        pushConfigDraft.channel = parsed.channel || "bark";
+        pushConfigDraft.config = parsed.config || {};
+        syncPushConfigToDom();
+      }
+    } catch {}
 
-      if ($("push-enabled-toggle")) {
-        $("push-enabled-toggle").checked = pushConfigDraft.enabled;
+    try {
+      const data = await api("/api/push/config");
+      if (data && typeof data.enabled !== "undefined") {
+        pushConfigDraft.enabled = Boolean(data.enabled);
+        pushConfigDraft.channel = data.channel || "bark";
+        pushConfigDraft.config = data.config || {};
+        localStorage.setItem("edgechat_push_config", JSON.stringify(pushConfigDraft));
+        syncPushConfigToDom();
       }
-      if ($("push-channel-select")) {
-        $("push-channel-select").value = pushConfigDraft.channel;
-      }
-      renderPushFormFields(pushConfigDraft.channel, pushConfigDraft.config);
-    } catch {
-      // 容错处理
-    }
+    } catch {}
   }
 
   async function savePushConfig() {
@@ -357,6 +374,8 @@
       pushConfigDraft.enabled = payload.enabled;
       pushConfigDraft.channel = payload.channel;
       pushConfigDraft.config = payload.config;
+      localStorage.setItem("edgechat_push_config", JSON.stringify(payload));
+      syncPushConfigToDom();
       showToast("离线推送设置已成功保存！", "success");
     } catch (err) {
       showToast(err.message, "error");
@@ -403,6 +422,9 @@
     }
     if ($("profile-panel-push")) {
       $("profile-panel-push").classList.toggle("hidden", tabName !== "push");
+      if (tabName === "push") {
+        syncPushConfigToDom();
+      }
     }
   }
 
@@ -532,10 +554,11 @@
     connectInboxWs();
     await Promise.all([loadFriends(), loadGroups()]);
     renderSidebar();
+    loadPushConfig(); // 登录后预热拉取推送配置
   }
 
   // =========================================================================
-  // 个人设置（改昵称、改头像、切换深浅主题、离线推送配置、注销账号入口）
+  // 个人设置（改昵称、改头像、主题、离线推送、注销入口）
   // =========================================================================
   function openProfileModal() {
     if (!state.user) return;
@@ -545,7 +568,6 @@
     updateProfilePreview();
     renderColorPicker();
 
-    // 默认展示基本资料 Tab，同时自动从后端加载最新的推送配置并回填
     switchProfileTab("basic");
     loadPushConfig();
 
@@ -1209,7 +1231,7 @@
   }
 
   // =========================================================================
-  // WebRTC 1对1 实时语音 / 视频通话（集成 Turnix 中继与通话记录上报）
+  // WebRTC 1对1 实时语音 / 视频通话
   // =========================================================================
   async function refreshIceServers() {
     try {
