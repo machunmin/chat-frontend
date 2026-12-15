@@ -70,7 +70,7 @@ button {
   font-size: inherit;
 }
 
-input, textarea {
+input, textarea, select {
   background: var(--bg-tertiary);
   color: var(--text-primary);
   border: 1px solid var(--border);
@@ -81,7 +81,7 @@ input, textarea {
   outline: none;
 }
 
-input:focus, textarea:focus {
+input:focus, textarea:focus, select:focus {
   border-color: var(--brand);
 }
 
@@ -250,6 +250,11 @@ input:focus, textarea:focus {
   font-size: 12px;
   color: var(--text-secondary);
   font-weight: 600;
+}
+.form-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
 }
 .form-error {
   background: rgba(218, 55, 60, 0.15);
@@ -955,7 +960,30 @@ input:focus, textarea:focus {
 .member-role.admin { background: var(--green); }
 .member-role.member { display: none; }
 
-/* 个人资料弹窗 */
+/* 个人设置 Modal & Tab 切换 */
+.modal-tabs {
+  display: flex;
+  background: var(--bg-tertiary);
+  padding: 3px;
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+.modal-tab-btn {
+  flex: 1;
+  padding: 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  transition: all 0.15s;
+}
+.modal-tab-btn.active {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
 .profile-avatar-editor {
   display: flex;
   align-items: center;
@@ -991,6 +1019,100 @@ input:focus, textarea:focus {
   color: #fff;
 }
 
+/* 离线推送设置区域与 Switch 开关 */
+.push-switch-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg-tertiary);
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.push-switch-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.push-switch-info strong {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+.push-switch-info span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.toggle-slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background-color: var(--border);
+  transition: .2s;
+  border-radius: 24px;
+}
+.toggle-slider:before {
+  position: absolute;
+  content: "";
+  height: 18px;
+  width: 18px;
+  left: 3px;
+  bottom: 3px;
+  background-color: white;
+  transition: .2s;
+  border-radius: 50%;
+}
+.toggle-switch input:checked + .toggle-slider {
+  background-color: var(--green);
+}
+.toggle-switch input:checked + .toggle-slider:before {
+  transform: translateX(20px);
+}
+
+.push-form-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--bg-tertiary);
+  padding: 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.push-notice-box {
+  background: rgba(88, 101, 242, 0.1);
+  border-left: 3px solid var(--brand);
+  padding: 8px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.push-notice-box strong {
+  color: var(--text-primary);
+}
+
+.push-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+.push-actions button {
+  flex: 1;
+}
+
 /* 弹窗 Modal */
 .modal {
   position: fixed;
@@ -1004,11 +1126,15 @@ input:focus, textarea:focus {
 }
 .modal-card {
   width: 100%;
-  max-width: 420px;
+  max-width: 440px;
+  max-height: 88dvh;
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: 12px;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
 }
 .modal-header {
   padding: 14px 18px;
@@ -1016,12 +1142,14 @@ input:focus, textarea:focus {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-shrink: 0;
 }
 .modal-body {
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 14px;
+  overflow-y: auto;
 }
 .modal-section {
   display: flex;
