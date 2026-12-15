@@ -644,12 +644,11 @@ input:focus, textarea:focus, select:focus {
   box-shadow: none;
 }
 
-/* 微信风格通话记录卡片样式 */
+/* 微信风格通话记录气泡与直接点击回拨样式 */
 .msg-call-wrap {
   display: flex;
   align-items: center;
   gap: 8px;
-  cursor: pointer;
   user-select: none;
   font-weight: 500;
   padding: 2px 0;
@@ -661,6 +660,19 @@ input:focus, textarea:focus, select:focus {
 .msg-call-text {
   font-size: 13px;
   line-height: 1.4;
+}
+
+/* 整个通话气泡直接点击回拨的高亮与手势反馈 */
+.msg-bubble.msg-call-clickable {
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.15s ease;
+}
+.msg-bubble.msg-call-clickable:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+.msg-bubble.msg-call-clickable:active {
+  transform: translateY(1px);
 }
 
 .msg-quote {
